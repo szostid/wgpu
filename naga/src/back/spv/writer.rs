@@ -1461,7 +1461,7 @@ impl Writer {
         ir_module: &crate::Module,
         mut interface: Option<FunctionInterface>,
         debug_info: &Option<DebugInfoInner>,
-    ) -> Result<Word, Error> {
+    ) -> Result<(Word, Option<Word>), Error> {
         self.write_wrapped_functions(ir_function, info, ir_module)?;
 
         log::trace!("Generating code for {:?}", ir_function.name);
@@ -1798,6 +1798,74 @@ impl Writer {
             }
         }
 
+        let debug_function_id =
+            if self.flags.contains(WriterFlags::DEBUG_INFO_NON_SEMANTIC) && debug_info.is_some() {
+                let debug_info = debug_info.as_ref().unwrap();
+                let name_id = self.make_debug_string(ir_function.name.as_deref().unwrap_or(""));
+                let mut type_operands = Vec::with_capacity(2 + ir_function.arguments.len());
+                type_operands.push(debug_info.flags_id);
+                type_operands.push(self.void_type);
+                type_operands.extend(core::iter::repeat_n(
+                    debug_info.debug_info_none_id,
+                    ir_function.arguments.len(),
+                ));
+                let debug_type_id = self.id_gen.next();
+                Instruction::debug_type_function(
+                    debug_info.ext_inst_id,
+                    self.void_type,
+                    debug_type_id,
+                    &type_operands,
+                )
+                .to_words(&mut self.logical_layout.declarations);
+
+                let location = ir_function
+                    .body
+                    .span_iter()
+                    .next()
+                    .map(|(_, span)| span.location(debug_info.source_code));
+                let (line, column) = location
+                    .map(|loc| (loc.line_number, loc.line_position))
+                    .unwrap_or((1, 1));
+                let line_id = self.get_constant_scalar(crate::Literal::U32(line));
+                let column_id = self.get_constant_scalar(crate::Literal::U32(column));
+
+                let debug_function_id = self.id_gen.next();
+                Instruction::debug_function(
+                    debug_info.ext_inst_id,
+                    self.void_type,
+                    debug_function_id,
+                    &[
+                        name_id,
+                        debug_type_id,
+                        debug_info.debug_source_id,
+                        line_id,
+                        column_id,
+                        debug_info.compilation_unit_id,
+                        debug_info.empty_string_id,
+                        debug_info.flags_id,
+                        line_id,
+                    ],
+                )
+                .to_words(&mut self.logical_layout.declarations);
+
+                let definition_id = self.id_gen.next();
+                let definition = Instruction::debug_function_definition(
+                    debug_info.ext_inst_id,
+                    self.void_type,
+                    definition_id,
+                    &[debug_function_id, function_id],
+                );
+
+                let scope = self.debug_scope_instruction(debug_info, debug_function_id);
+
+                prelude.body.insert(0, scope);
+                prelude.body.insert(0, definition);
+
+                Some(debug_function_id)
+            } else {
+                None
+            };
+
         let function_type = self.get_function_type(lookup_function_type);
         function.signature = Some(Instruction::function(
             return_type_id,
@@ -1890,6 +1958,8 @@ impl Writer {
                 &ir_function.expressions,
             ),
             ray_query_tracker_expr: crate::FastHashMap::default(),
+            debug_info: debug_info.as_ref(),
+            debug_function_id,
         };
 
         // fill up the pre-emitted and const expressions
@@ -2063,21 +2133,23 @@ impl Writer {
 
         function.to_words(&mut self.logical_layout.function_definitions);
 
-        if let Some(EntryPointContext {
+        let id = if let Some(EntryPointContext {
             mesh_state: Some(ref mesh_state),
             ..
         }) = function.entry_point_context
         {
-            self.write_mesh_shader_wrapper(mesh_state, function_id)
+            self.write_mesh_shader_wrapper(mesh_state, function_id)?
         } else if let Some(EntryPointContext {
             task_payload_variable_id: Some(tp),
             ..
         }) = function.entry_point_context
         {
-            self.write_task_shader_wrapper(tp, function_id)
+            self.write_task_shader_wrapper(tp, function_id)?
         } else {
-            Ok(function_id)
-        }
+            function_id
+        };
+
+        Ok((id, debug_function_id))
     }
 
     fn write_execution_mode(
@@ -2101,7 +2173,7 @@ impl Writer {
     ) -> Result<Instruction, Error> {
         let mut interface_ids = Vec::new();
 
-        let function_id = self.write_function(
+        let (function_id, debug_function_id) = self.write_function(
             &entry_point.function,
             info,
             ir_module,
@@ -2114,6 +2186,24 @@ impl Writer {
             }),
             debug_info,
         )?;
+
+        if let (Some(debug_info), Some(debug_function_id)) =
+            (debug_info.as_ref(), debug_function_id)
+        {
+            let id = self.id_gen.next();
+            Instruction::debug_entry_point(
+                debug_info.ext_inst_id,
+                self.void_type,
+                id,
+                &[
+                    debug_function_id,
+                    debug_info.compilation_unit_id,
+                    debug_info.empty_string_id,
+                    debug_info.empty_string_id,
+                ],
+            )
+            .to_words(&mut self.logical_layout.declarations);
+        }
 
         let exec_model = match entry_point.stage {
             crate::ShaderStage::Vertex => spirv::ExecutionModel::Vertex,
@@ -4200,7 +4290,9 @@ impl Writer {
             .to_words(&mut self.logical_layout.ext_inst_imports);
 
         let mut debug_info_inner = None;
-        if self.flags.contains(WriterFlags::DEBUG) {
+        if self.flags.contains(WriterFlags::DEBUG)
+            || self.flags.contains(WriterFlags::DEBUG_INFO_NON_SEMANTIC)
+        {
             if let Some(debug_info) = debug_info.as_ref() {
                 let source_file_id = self.id_gen.next();
                 self.debug_strings
@@ -4209,13 +4301,100 @@ impl Writer {
                 debug_info_inner = Some(DebugInfoInner {
                     source_code: debug_info.source_code,
                     source_file_id,
+                    ext_inst_id: 0,
+                    debug_source_id: 0,
+                    compilation_unit_id: 0,
+                    debug_info_none_id: 0,
+                    empty_string_id: 0,
+                    flags_id: 0,
                 });
-                self.debug_strings
-                    .append(&mut Instruction::source_auto_continued(
-                        debug_info.language,
-                        0,
-                        &debug_info_inner,
-                    ));
+
+                // HACK: NSight fails to corellate source if both debug info and OpSource is present
+                // (reports "No HL source files found in the shader debug info" even though it reports
+                // "Successfully got embedded source debug info from shader bytecode") so we can only
+                // emit OpSource if there are no debug flags
+                if self.flags.contains(WriterFlags::DEBUG)
+                    && !self.flags.contains(WriterFlags::DEBUG_INFO_NON_SEMANTIC)
+                {
+                    self.debug_strings
+                        .append(&mut Instruction::source_auto_continued(
+                            debug_info.language,
+                            0,
+                            &debug_info_inner,
+                        ));
+                }
+
+                if self.flags.contains(WriterFlags::DEBUG_INFO_NON_SEMANTIC) {
+                    let ext_inst_id = self.id_gen.next();
+                    Instruction::ext_inst_import(ext_inst_id, "NonSemantic.Shader.DebugInfo.100")
+                        .to_words(&mut self.logical_layout.ext_inst_imports);
+                    if self.physical_layout.version < 0x10600 {
+                        self.use_extension("SPV_KHR_non_semantic_info");
+                    }
+
+                    let empty_string_id = self.make_debug_string("");
+
+                    let mut source_string_ids = Vec::new();
+                    let source_chunks = super::helpers::string_to_byte_chunks(
+                        debug_info.source_code,
+                        u16::MAX as usize,
+                    );
+                    if source_chunks.is_empty() {
+                        source_string_ids.push(self.make_debug_string(""));
+                    } else {
+                        for chunk in source_chunks {
+                            let chunk = core::str::from_utf8(chunk)
+                                .expect("chunk boundaries preserve UTF-8");
+                            source_string_ids.push(self.make_debug_string(chunk));
+                        }
+                    }
+
+                    let debug_source_id = self.id_gen.next();
+                    Instruction::debug_source(
+                        ext_inst_id,
+                        self.void_type,
+                        debug_source_id,
+                        &[source_file_id, source_string_ids[0]],
+                    )
+                    .to_words(&mut self.logical_layout.declarations);
+                    for &text_id in &source_string_ids[1..] {
+                        let continued_id = self.id_gen.next();
+                        Instruction::debug_source_continued(
+                            ext_inst_id,
+                            self.void_type,
+                            continued_id,
+                            &[text_id],
+                        )
+                        .to_words(&mut self.logical_layout.declarations);
+                    }
+
+                    let debug_info_none_id = self.id_gen.next();
+                    Instruction::debug_info_none(ext_inst_id, self.void_type, debug_info_none_id)
+                        .to_words(&mut self.logical_layout.declarations);
+
+                    let version_id = self.get_constant_scalar(crate::Literal::U32(100));
+                    let dwarf_version_id = self.get_constant_scalar(crate::Literal::U32(4));
+                    let language_id =
+                        self.get_constant_scalar(crate::Literal::U32(debug_info.language as u32));
+                    let compilation_unit_id = self.id_gen.next();
+                    Instruction::debug_compilation_unit(
+                        ext_inst_id,
+                        self.void_type,
+                        compilation_unit_id,
+                        &[version_id, dwarf_version_id, debug_source_id, language_id],
+                    )
+                    .to_words(&mut self.logical_layout.declarations);
+
+                    let flags_id = self.get_constant_scalar(crate::Literal::U32(0));
+
+                    let inner = debug_info_inner.as_mut().unwrap();
+                    inner.ext_inst_id = ext_inst_id;
+                    inner.debug_source_id = debug_source_id;
+                    inner.compilation_unit_id = compilation_unit_id;
+                    inner.debug_info_none_id = debug_info_none_id;
+                    inner.empty_string_id = empty_string_id;
+                    inner.flags_id = flags_id;
+                }
             }
         }
 
@@ -4335,7 +4514,8 @@ impl Writer {
                     continue;
                 }
             }
-            let id = self.write_function(ir_function, info, ir_module, None, &debug_info_inner)?;
+            let (id, _) =
+                self.write_function(ir_function, info, ir_module, None, &debug_info_inner)?;
             self.lookup_function.insert(handle, id);
         }
 
@@ -4441,6 +4621,54 @@ impl Writer {
         self.io_f16_polyfills.needs_polyfill(ty_inner)
     }
 
+    fn make_debug_string(&mut self, text: &str) -> Word {
+        let id = self.id_gen.next();
+        self.debug_strings.push(Instruction::string(text, id));
+        id
+    }
+
+    pub(super) fn debug_scope_instruction(
+        &mut self,
+        debug_info: &DebugInfoInner,
+        debug_function_id: Word,
+    ) -> Instruction {
+        let id = self.id_gen.next();
+        Instruction::debug_scope(
+            debug_info.ext_inst_id,
+            self.void_type,
+            id,
+            &[debug_function_id],
+        )
+    }
+
+    pub(super) fn debug_line_instruction(
+        &mut self,
+        debug_info: &DebugInfoInner,
+        span: crate::Span,
+    ) -> Instruction {
+        let location = span.location(debug_info.source_code);
+        let line_id = self.get_constant_scalar(crate::Literal::U32(location.line_number));
+        let column_id = self.get_constant_scalar(crate::Literal::U32(location.line_position));
+        let id = self.id_gen.next();
+        Instruction::debug_line(
+            debug_info.ext_inst_id,
+            self.void_type,
+            id,
+            &[
+                debug_info.debug_source_id,
+                line_id,
+                line_id,
+                column_id,
+                column_id,
+            ],
+        )
+    }
+
+    pub(super) fn debug_no_line_instruction(&mut self, debug_info: &DebugInfoInner) -> Instruction {
+        let id = self.id_gen.next();
+        Instruction::debug_no_line(debug_info.ext_inst_id, self.void_type, id)
+    }
+
     pub(super) fn write_debug_printf(
         &mut self,
         block: &mut Block,
@@ -4457,9 +4685,7 @@ impl Writer {
 
         let import_id = self.debug_printf.unwrap();
 
-        let string_id = self.id_gen.next();
-        self.debug_strings
-            .push(Instruction::string(string, string_id));
+        let string_id = self.make_debug_string(string);
 
         let mut operands = Vec::with_capacity(1 + format_params.len());
         operands.push(string_id);

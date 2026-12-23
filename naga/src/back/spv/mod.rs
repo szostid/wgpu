@@ -983,6 +983,9 @@ struct BlockContext<'w> {
     /// Hash from an expression whose type is a ray query / pointer to a ray query to its tracker.
     /// Note: this is sparse, so can't be a handle vec
     ray_query_tracker_expr: crate::FastHashMap<Handle<crate::Expression>, RayQueryTrackers>,
+
+    debug_info: Option<&'w block::DebugInfoInner<'w>>,
+    debug_function_id: Option<Word>,
 }
 
 #[derive(Clone, Copy)]
@@ -1028,6 +1031,23 @@ impl BlockContext<'_> {
 
     fn get_numeric_type_id(&mut self, numeric: NumericType) -> Word {
         self.writer.get_numeric_type_id(numeric)
+    }
+
+    fn push_debug_scope(&mut self, block: &mut Block) {
+        if let (Some(debug_info), Some(debug_function_id)) =
+            (self.debug_info, self.debug_function_id)
+        {
+            block.body.push(
+                self.writer
+                    .debug_scope_instruction(debug_info, debug_function_id),
+            );
+        }
+    }
+
+    fn start_block(&mut self, label_id: Word) -> Block {
+        let mut block = Block::new(label_id);
+        self.push_debug_scope(&mut block);
+        block
     }
 }
 
@@ -1182,6 +1202,14 @@ bitflags::bitflags! {
         /// `OpFunctionCall` with an `OpFunctionParameter` of matrix type as an
         /// argument.
         const COPY_MATRIX_PARAMETERS = 0x100;
+
+        /// Emit `NonSemantic.Shader.DebugInfo.100` debug info for shader
+        /// correlation when `options.debug_info` is set.
+        ///
+        /// `OpSource` and `OpLine` will not be emitted if this is used.
+        ///
+        /// Note: VK_KHR_shader_non_semantic_info must be enabled.
+        const DEBUG_INFO_NON_SEMANTIC = 0x200;
     }
 }
 

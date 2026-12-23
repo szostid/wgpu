@@ -1,6 +1,6 @@
 use alloc::{vec, vec::Vec};
 
-use spirv::{Op, Word};
+use spirv::{NonsemanticShaderDebuginfo100Op as DebugInfoOp, Op, Word};
 
 use super::{block::DebugInfoInner, helpers};
 
@@ -103,6 +103,147 @@ impl super::Instruction {
         instruction.add_operand(line);
         instruction.add_operand(column);
         instruction
+    }
+
+    fn debug_inst(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        op: DebugInfoOp,
+        operands: &[Word],
+    ) -> Self {
+        Self::ext_inst(set_id, op as u32, void_type_id, id, operands)
+    }
+
+    pub(super) fn debug_info_none(set_id: Word, void_type_id: Word, id: Word) -> Self {
+        Self::ext_inst(
+            set_id,
+            DebugInfoOp::DebugInfoNone as u32,
+            void_type_id,
+            id,
+            &[],
+        )
+    }
+
+    pub(super) fn debug_source(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        operands: &[Word],
+    ) -> Self {
+        Self::debug_inst(set_id, void_type_id, id, DebugInfoOp::DebugSource, operands)
+    }
+
+    pub(super) fn debug_source_continued(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        operands: &[Word],
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugSourceContinued,
+            operands,
+        )
+    }
+
+    pub(super) fn debug_compilation_unit(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        operands: &[Word],
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugCompilationUnit,
+            operands,
+        )
+    }
+
+    pub(super) fn debug_type_function(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        operands: &[Word],
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugTypeFunction,
+            operands,
+        )
+    }
+
+    pub(super) fn debug_function(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        operands: &[Word],
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugFunction,
+            operands,
+        )
+    }
+
+    pub(super) fn debug_entry_point(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        operands: &[Word],
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugEntryPoint,
+            operands,
+        )
+    }
+
+    pub(super) fn debug_scope(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        operands: &[Word],
+    ) -> Self {
+        Self::debug_inst(set_id, void_type_id, id, DebugInfoOp::DebugScope, operands)
+    }
+
+    pub(super) fn debug_function_definition(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        operands: &[Word],
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugFunctionDefinition,
+            operands,
+        )
+    }
+
+    pub(super) fn debug_line(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        operands: &[Word],
+    ) -> Self {
+        Self::debug_inst(set_id, void_type_id, id, DebugInfoOp::DebugLine, operands)
+    }
+
+    pub(super) fn debug_no_line(set_id: Word, void_type_id: Word, id: Word) -> Self {
+        Self::debug_inst(set_id, void_type_id, id, DebugInfoOp::DebugNoLine, &[])
     }
 
     //

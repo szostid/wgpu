@@ -162,6 +162,12 @@ struct LoopContext {
 pub(crate) struct DebugInfoInner<'a> {
     pub source_code: &'a str,
     pub source_file_id: Word,
+    pub ext_inst_id: Word,
+    pub debug_source_id: Word,
+    pub compilation_unit_id: Word,
+    pub debug_info_none_id: Word,
+    pub empty_string_id: Word,
+    pub flags_id: Word,
 }
 
 impl Writer {
@@ -339,7 +345,7 @@ impl BlockContext<'_> {
 
         self.function
             .consume(block, Instruction::branch(break_if_block));
-        block = Block::new(break_if_block);
+        block = self.start_block(break_if_block);
 
         // Load the current loop counter value from its variable. We use a vec2<u32> to
         // simulate a 64-bit counter.
@@ -378,7 +384,7 @@ impl BlockContext<'_> {
             block,
             Instruction::branch_conditional(all_eq_id, merge_id, inc_counter_block_id),
         );
-        block = Block::new(inc_counter_block_id);
+        block = self.start_block(inc_counter_block_id);
 
         // To simulate a 64-bit counter we always decrement the low u32, and decrement
         // the high u32 when the low u32 overflows. ie
@@ -3617,7 +3623,7 @@ impl BlockContext<'_> {
         loop_context: LoopContext,
         debug_info: Option<&DebugInfoInner>,
     ) -> Result<BlockExitDisposition, Error> {
-        let mut block = Block::new(label_id);
+        let mut block = self.start_block(label_id);
         for (statement, span) in naga_block.span_iter() {
             if let (Some(debug_info), false) = (
                 debug_info,
@@ -3631,12 +3637,28 @@ impl BlockContext<'_> {
                         | Statement::Loop { .. })
                 ),
             ) {
-                let loc: crate::SourceLocation = span.location(debug_info.source_code);
-                block.body.push(Instruction::line(
-                    debug_info.source_file_id,
-                    loc.line_number,
-                    loc.line_position,
-                ));
+                if self
+                    .writer
+                    .flags
+                    .contains(WriterFlags::DEBUG_INFO_NON_SEMANTIC)
+                {
+                    let instruction = if span.is_defined() {
+                        self.writer.debug_line_instruction(debug_info, *span)
+                    } else {
+                        self.writer.debug_no_line_instruction(debug_info)
+                    };
+                    block.body.push(instruction);
+                } else {
+                    // We dont emit OpSource in BlockContext::write_logical_layout if we emit
+                    // DEBUG_INFO_NON_SEMANTIC for compatibility reasons so OpLine doesn't make
+                    // sense (and it could potentially have compatibility issues on other drivers)
+                    let loc: crate::SourceLocation = span.location(debug_info.source_code);
+                    block.body.push(Instruction::line(
+                        debug_info.source_file_id,
+                        loc.line_number,
+                        loc.line_position,
+                    ));
+                }
             };
             match *statement {
                 Statement::Emit(ref range) => {
@@ -3662,7 +3684,7 @@ impl BlockContext<'_> {
 
                     match merge_used {
                         BlockExitDisposition::Used => {
-                            block = Block::new(merge_id);
+                            block = self.start_block(merge_id);
                         }
                         BlockExitDisposition::Discarded => {
                             return Ok(BlockExitDisposition::Discarded);
@@ -3735,7 +3757,7 @@ impl BlockContext<'_> {
                             )?;
                         }
 
-                        block = Block::new(merge_id);
+                        block = self.start_block(merge_id);
                     }
                 }
                 Statement::Switch {
@@ -3824,7 +3846,7 @@ impl BlockContext<'_> {
                         )?;
                     }
 
-                    block = Block::new(merge_id);
+                    block = self.start_block(merge_id);
                 }
                 Statement::Loop {
                     ref body,
@@ -3841,16 +3863,32 @@ impl BlockContext<'_> {
 
                     // SPIR-V requires the continuing to the `OpLoopMerge`,
                     // so we have to start a new block with it.
-                    block = Block::new(preamble_id);
+                    block = self.start_block(preamble_id);
                     // HACK the loop statement is begin with branch instruction,
-                    // so we need to put `OpLine` debug info before merge instruction
+                    // so we need to put debug info before merge instruction
                     if let Some(debug_info) = debug_info {
-                        let loc: crate::SourceLocation = span.location(debug_info.source_code);
-                        block.body.push(Instruction::line(
-                            debug_info.source_file_id,
-                            loc.line_number,
-                            loc.line_position,
-                        ))
+                        if self
+                            .writer
+                            .flags
+                            .contains(WriterFlags::DEBUG_INFO_NON_SEMANTIC)
+                        {
+                            let instruction = if span.is_defined() {
+                                self.writer.debug_line_instruction(debug_info, *span)
+                            } else {
+                                self.writer.debug_no_line_instruction(debug_info)
+                            };
+                            block.body.push(instruction);
+                        } else {
+                            // We dont emit OpSource in BlockContext::write_logical_layout if we emit
+                            // DEBUG_INFO_NON_SEMANTIC for compatibility reasons so OpLine doesn't make
+                            // sense (and it could potentially have compatibility issues on other drivers)
+                            let loc: crate::SourceLocation = span.location(debug_info.source_code);
+                            block.body.push(Instruction::line(
+                                debug_info.source_file_id,
+                                loc.line_number,
+                                loc.line_position,
+                            ))
+                        }
                     }
                     block.body.push(Instruction::loop_merge(
                         merge_id,
@@ -3903,7 +3941,7 @@ impl BlockContext<'_> {
                         debug_info,
                     )?;
 
-                    block = Block::new(merge_id);
+                    block = self.start_block(merge_id);
                 }
                 Statement::Break => {
                     self.function
