@@ -246,6 +246,212 @@ impl super::Instruction {
         Self::debug_inst(set_id, void_type_id, id, DebugInfoOp::DebugNoLine, &[])
     }
 
+    pub(super) fn debug_type_basic(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        operands: &[Word],
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugTypeBasic,
+            operands,
+        )
+    }
+
+    pub(super) fn debug_type_vector(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        operands: &[Word],
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugTypeVector,
+            operands,
+        )
+    }
+
+    pub(super) fn debug_type_matrix(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        operands: &[Word],
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugTypeMatrix,
+            operands,
+        )
+    }
+
+    pub(super) fn debug_type_array(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        operands: &[Word],
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugTypeArray,
+            operands,
+        )
+    }
+
+    pub(super) fn debug_type_pointer(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        operands: &[Word],
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugTypePointer,
+            operands,
+        )
+    }
+
+    pub(super) fn debug_type_composite(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        operands: &[Word],
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugTypeComposite,
+            operands,
+        )
+    }
+
+    pub(super) fn debug_type_member(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        operands: &[Word],
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugTypeMember,
+            operands,
+        )
+    }
+
+    pub(super) fn debug_local_variable(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        operands: &[Word],
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugLocalVariable,
+            operands,
+        )
+    }
+
+    pub(super) fn debug_global_variable(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        operands: &[Word],
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugGlobalVariable,
+            operands,
+        )
+    }
+
+    pub(super) fn debug_declare(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        operands: &[Word],
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugDeclare,
+            operands,
+        )
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn debug_value(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        operands: &[Word],
+    ) -> Self {
+        Self::debug_inst(set_id, void_type_id, id, DebugInfoOp::DebugValue, operands)
+    }
+
+    pub(super) fn debug_expression(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        operands: &[Word],
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugExpression,
+            operands,
+        )
+    }
+
+    pub(super) fn debug_lexical_block(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        operands: &[Word],
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugLexicalBlock,
+            operands,
+        )
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn debug_function_declaration(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        operands: &[Word],
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugFunctionDeclaration,
+            operands,
+        )
+    }
+
     //
     //  Annotation Instructions
     //
