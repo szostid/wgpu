@@ -3,8 +3,9 @@ use alloc::{format, vec::Vec};
 use spirv::Word;
 
 use super::{
-    block::DebugInfoInner, helpers::map_storage_class, Block, Instruction, Writer, WriterFlags,
-    BITS_PER_BYTE,
+    block::{DebugInfoInner, NonSemanticDebugInfo},
+    helpers::map_storage_class,
+    Block, Instruction, Writer, WriterFlags, BITS_PER_BYTE,
 };
 use crate::{
     arena::Handle,
@@ -21,19 +22,14 @@ impl BlockContext<'_> {
         let Some(debug_info) = debug_info else {
             return;
         };
-
-        if !self
-            .writer
-            .flags
-            .contains(WriterFlags::DEBUG_INFO_NON_SEMANTIC)
-        {
+        let Some(non_semantic) = debug_info.non_semantic.as_ref() else {
             return;
-        }
+        };
 
         let parent = self
             .debug_scope_id
             .or(self.debug_function_id)
-            .unwrap_or(debug_info.debug_info_none_id);
+            .unwrap_or(non_semantic.debug_info_none_id);
 
         let (line, column) = if span.is_defined() {
             let location = span.location(debug_info.source_code);
@@ -46,10 +42,10 @@ impl BlockContext<'_> {
         let column_id = self.writer.get_constant_scalar(crate::Literal::U32(column));
         let id = self.gen_id();
         Instruction::debug_lexical_block(
-            debug_info.ext_inst_id,
+            non_semantic.ext_inst_id,
             self.writer.void_type,
             id,
-            &[debug_info.debug_source_id, line_id, column_id, parent],
+            &[non_semantic.debug_source_id, line_id, column_id, parent],
         )
         .to_words(&mut self.writer.logical_layout.debug_declarations);
         self.debug_scope_id = Some(id);
@@ -63,14 +59,9 @@ impl BlockContext<'_> {
         let Some(debug_info) = self.debug_info else {
             return;
         };
-
-        if !self
-            .writer
-            .flags
-            .contains(WriterFlags::DEBUG_INFO_NON_SEMANTIC)
-        {
+        let Some(non_semantic) = debug_info.non_semantic.as_ref() else {
             return;
-        }
+        };
 
         let Some(name) = self.ir_function.named_expressions.get(&expr_handle) else {
             return;
@@ -107,13 +98,13 @@ impl BlockContext<'_> {
 
         let local_variable_id = self.writer.id_gen.next();
         Instruction::debug_local_variable(
-            debug_info.ext_inst_id,
+            non_semantic.ext_inst_id,
             self.writer.void_type,
             local_variable_id,
             &[
                 name_id,
                 type_id,
-                debug_info.debug_source_id,
+                non_semantic.debug_source_id,
                 line_id,
                 column_id,
                 parent,
@@ -124,13 +115,13 @@ impl BlockContext<'_> {
 
         let debug_value_id = self.writer.id_gen.next();
         block.body.push(Instruction::debug_value(
-            debug_info.ext_inst_id,
+            non_semantic.ext_inst_id,
             self.writer.void_type,
             debug_value_id,
             &[
                 local_variable_id,
                 value_id,
-                debug_info.empty_debug_expression_id,
+                non_semantic.empty_debug_expression_id,
             ],
         ));
 
@@ -163,9 +154,10 @@ impl Writer {
         text: Option<&str>,
         debug_info: &DebugInfoInner,
     ) -> Word {
-        match text {
-            Some(text) if !text.is_empty() => self.make_debug_string(text),
-            _ => debug_info.empty_string_id,
+        match (text, debug_info.non_semantic.as_ref()) {
+            (Some(text), _) if !text.is_empty() => self.make_debug_string(text),
+            (_, Some(non_semantic)) => non_semantic.empty_string_id,
+            _ => 0,
         }
     }
 
@@ -191,9 +183,13 @@ impl Writer {
         debug_info: &DebugInfoInner,
         debug_scope_id: Word,
     ) -> Instruction {
+        let non_semantic = debug_info
+            .non_semantic
+            .as_ref()
+            .expect("non-semantic debug info must be initialized");
         let id = self.id_gen.next();
         Instruction::debug_scope(
-            debug_info.ext_inst_id,
+            non_semantic.ext_inst_id,
             self.void_type,
             id,
             &[debug_scope_id],
@@ -205,16 +201,20 @@ impl Writer {
         debug_info: &DebugInfoInner,
         span: crate::Span,
     ) -> Instruction {
+        let non_semantic = debug_info
+            .non_semantic
+            .as_ref()
+            .expect("non-semantic debug info must be initialized");
         let location = span.location(debug_info.source_code);
         let line_id = self.get_constant_scalar(crate::Literal::U32(location.line_number));
         let column_id = self.get_constant_scalar(crate::Literal::U32(location.line_position));
         let id = self.id_gen.next();
         Instruction::debug_line(
-            debug_info.ext_inst_id,
+            non_semantic.ext_inst_id,
             self.void_type,
             id,
             &[
-                debug_info.debug_source_id,
+                non_semantic.debug_source_id,
                 line_id,
                 line_id,
                 column_id,
@@ -224,8 +224,12 @@ impl Writer {
     }
 
     pub(super) fn debug_no_line_instruction(&mut self, debug_info: &DebugInfoInner) -> Instruction {
+        let non_semantic = debug_info
+            .non_semantic
+            .as_ref()
+            .expect("non-semantic debug info must be initialized");
         let id = self.id_gen.next();
-        Instruction::debug_no_line(debug_info.ext_inst_id, self.void_type, id)
+        Instruction::debug_no_line(non_semantic.ext_inst_id, self.void_type, id)
     }
 
     pub(super) fn write_debug_printf(
@@ -294,10 +298,9 @@ impl Writer {
             bytes.saturating_mul(BITS_PER_BYTE as u32)
         }
 
-        if !self.flags.contains(WriterFlags::DEBUG_INFO_NON_SEMANTIC) || debug_info.ext_inst_id == 0
-        {
+        let Some(non_semantic) = debug_info.non_semantic.as_ref() else {
             return self.void_type;
-        }
+        };
 
         let (inner, name, span, handle_key) = match *resolution {
             TypeResolution::Handle(ty) => {
@@ -338,7 +341,7 @@ impl Writer {
                     let flags_id = self.debug_u32(0);
                     let id = self.id_gen.next();
                     Instruction::debug_type_basic(
-                        debug_info.ext_inst_id,
+                        non_semantic.ext_inst_id,
                         self.void_type,
                         id,
                         &[name_id, size_id, encoding_id, flags_id],
@@ -362,7 +365,7 @@ impl Writer {
                     let count_id = self.debug_u32(count);
                     let id = self.id_gen.next();
                     Instruction::debug_type_vector(
-                        debug_info.ext_inst_id,
+                        non_semantic.ext_inst_id,
                         self.void_type,
                         id,
                         &[base_id, count_id],
@@ -394,7 +397,7 @@ impl Writer {
                     let column_major_id = self.get_constant_scalar(crate::Literal::Bool(true));
                     let id = self.id_gen.next();
                     Instruction::debug_type_matrix(
-                        debug_info.ext_inst_id,
+                        non_semantic.ext_inst_id,
                         self.void_type,
                         id,
                         &[vector_id, count_id, column_major_id],
@@ -417,7 +420,7 @@ impl Writer {
                     let count_id = self.debug_u32(count);
                     let id = self.id_gen.next();
                     Instruction::debug_type_array(
-                        debug_info.ext_inst_id,
+                        non_semantic.ext_inst_id,
                         self.void_type,
                         id,
                         &[base_id, count_id],
@@ -440,7 +443,7 @@ impl Writer {
                     let flags_id = self.debug_u32(0);
                     let id = self.id_gen.next();
                     Instruction::debug_type_pointer(
-                        debug_info.ext_inst_id,
+                        non_semantic.ext_inst_id,
                         self.void_type,
                         id,
                         &[base_id, storage_class_id, flags_id],
@@ -476,7 +479,7 @@ impl Writer {
                     let flags_id = self.debug_u32(0);
                     let id = self.id_gen.next();
                     Instruction::debug_type_pointer(
-                        debug_info.ext_inst_id,
+                        non_semantic.ext_inst_id,
                         self.void_type,
                         id,
                         &[base_id, storage_class_id, flags_id],
@@ -507,13 +510,13 @@ impl Writer {
                     let size_id = self.debug_u32(size_bits);
                     let member_id = self.id_gen.next();
                     Instruction::debug_type_member(
-                        debug_info.ext_inst_id,
+                        non_semantic.ext_inst_id,
                         self.void_type,
                         member_id,
                         &[
                             member_name_id,
                             member_type_id,
-                            debug_info.debug_source_id,
+                            non_semantic.debug_source_id,
                             line_id,
                             column_id,
                             offset_id,
@@ -533,18 +536,18 @@ impl Writer {
                 operands.extend_from_slice(&[
                     name_id,
                     tag_id,
-                    debug_info.debug_source_id,
+                    non_semantic.debug_source_id,
                     line_id,
                     column_id,
-                    debug_info.compilation_unit_id,
-                    debug_info.empty_string_id,
+                    non_semantic.compilation_unit_id,
+                    non_semantic.empty_string_id,
                     size_id,
                     unknown_flags_id,
                 ]);
                 operands.extend_from_slice(&member_ids);
                 let id = self.id_gen.next();
                 Instruction::debug_type_composite(
-                    debug_info.ext_inst_id,
+                    non_semantic.ext_inst_id,
                     self.void_type,
                     id,
                     &operands,
@@ -568,18 +571,18 @@ impl Writer {
                 let (line_id, column_id) = self.debug_location_ids(span, debug_info);
                 let flags_id = self.debug_u32(Self::FLAG_UNKNOWN_PHYSICAL_LAYOUT);
                 Instruction::debug_type_composite(
-                    debug_info.ext_inst_id,
+                    non_semantic.ext_inst_id,
                     self.void_type,
                     id,
                     &[
                         name_id,
                         tag_id,
-                        debug_info.debug_source_id,
+                        non_semantic.debug_source_id,
                         line_id,
                         column_id,
-                        debug_info.compilation_unit_id,
-                        debug_info.empty_string_id,
-                        debug_info.debug_info_none_id,
+                        non_semantic.compilation_unit_id,
+                        non_semantic.empty_string_id,
+                        non_semantic.debug_info_none_id,
                         flags_id,
                     ],
                 )
@@ -692,14 +695,16 @@ impl Writer {
 
         let compiler_signature_id = self.make_debug_string("naga");
 
-        debug_info.ext_inst_id = ext_inst_id;
-        debug_info.debug_source_id = debug_source_id;
-        debug_info.compilation_unit_id = compilation_unit_id;
-        debug_info.debug_info_none_id = debug_info_none_id;
-        debug_info.empty_string_id = empty_string_id;
-        debug_info.flags_id = flags_id;
-        debug_info.empty_debug_expression_id = empty_debug_expression_id;
-        debug_info.compiler_signature_id = compiler_signature_id;
+        debug_info.non_semantic = Some(NonSemanticDebugInfo {
+            ext_inst_id,
+            debug_source_id,
+            compilation_unit_id,
+            debug_info_none_id,
+            empty_string_id,
+            flags_id,
+            empty_debug_expression_id,
+            compiler_signature_id,
+        });
     }
 
     pub(super) fn emit_debug_global_variables(
@@ -710,9 +715,9 @@ impl Writer {
         let Some(debug_info) = debug_info else {
             return;
         };
-        if !self.flags.contains(WriterFlags::DEBUG_INFO_NON_SEMANTIC) {
+        let Some(non_semantic) = debug_info.non_semantic.as_ref() else {
             return;
-        }
+        };
 
         let zero_id = self.debug_u32(0);
         for (handle, var) in ir_module.global_variables.iter() {
@@ -726,17 +731,17 @@ impl Writer {
                 self.debug_location_ids(ir_module.global_variables.get_span(handle), debug_info);
             let id = self.id_gen.next();
             Instruction::debug_global_variable(
-                debug_info.ext_inst_id,
+                non_semantic.ext_inst_id,
                 self.void_type,
                 id,
                 &[
                     name_id,
                     type_id,
-                    debug_info.debug_source_id,
+                    non_semantic.debug_source_id,
                     line_id,
                     column_id,
-                    debug_info.compilation_unit_id,
-                    debug_info.empty_string_id,
+                    non_semantic.compilation_unit_id,
+                    non_semantic.empty_string_id,
                     var_id,
                     zero_id,
                 ],
@@ -753,16 +758,19 @@ impl Writer {
         let (Some(debug_info), Some(debug_function_id)) = (debug_info, debug_function_id) else {
             return;
         };
+        let Some(non_semantic) = debug_info.non_semantic.as_ref() else {
+            return;
+        };
         let id = self.id_gen.next();
         Instruction::debug_entry_point(
-            debug_info.ext_inst_id,
+            non_semantic.ext_inst_id,
             self.void_type,
             id,
             &[
                 debug_function_id,
-                debug_info.compilation_unit_id,
-                debug_info.compiler_signature_id,
-                debug_info.empty_string_id,
+                non_semantic.compilation_unit_id,
+                non_semantic.compiler_signature_id,
+                non_semantic.empty_string_id,
             ],
         )
         .to_words(&mut self.logical_layout.debug_declarations);
@@ -779,12 +787,12 @@ impl Writer {
         let (Some(debug_info), Some(debug_function_id)) = (debug_info, debug_function_id) else {
             return;
         };
-        if !self.flags.contains(WriterFlags::DEBUG_INFO_NON_SEMANTIC) {
+        let Some(non_semantic) = debug_info.non_semantic.as_ref() else {
             return;
-        }
+        };
         let definition_id = self.id_gen.next();
         let definition = Instruction::debug_function_definition(
-            debug_info.ext_inst_id,
+            non_semantic.ext_inst_id,
             self.void_type,
             definition_id,
             &[debug_function_id, function_id],
@@ -805,16 +813,14 @@ impl Writer {
         prelude: &mut Block,
         argument_value_ids: impl Fn(usize) -> Word,
     ) -> Option<Word> {
-        if !self.flags.contains(WriterFlags::DEBUG_INFO_NON_SEMANTIC) {
-            return None;
-        }
         let debug_info = debug_info?;
+        let non_semantic = debug_info.non_semantic.as_ref()?;
 
         let name_id = self.make_debug_string_id(ir_function.name.as_deref(), debug_info);
         let return_debug_type_id = match ir_function.result {
             Some(ref result) => {
                 let id = self.debug_type_id(ir_module, debug_info, result.ty);
-                if id == debug_info.debug_info_none_id {
+                if id == non_semantic.debug_info_none_id {
                     self.void_type
                 } else {
                     id
@@ -823,14 +829,14 @@ impl Writer {
             None => self.void_type,
         };
         let mut type_operands = Vec::with_capacity(2 + ir_function.arguments.len());
-        type_operands.push(debug_info.flags_id);
+        type_operands.push(non_semantic.flags_id);
         type_operands.push(return_debug_type_id);
         for argument in &ir_function.arguments {
             type_operands.push(self.debug_type_id(ir_module, debug_info, argument.ty));
         }
         let debug_type_id = self.id_gen.next();
         Instruction::debug_type_function(
-            debug_info.ext_inst_id,
+            non_semantic.ext_inst_id,
             self.void_type,
             debug_type_id,
             &type_operands,
@@ -841,18 +847,18 @@ impl Writer {
 
         let debug_function_id = self.id_gen.next();
         Instruction::debug_function(
-            debug_info.ext_inst_id,
+            non_semantic.ext_inst_id,
             self.void_type,
             debug_function_id,
             &[
                 name_id,
                 debug_type_id,
-                debug_info.debug_source_id,
+                non_semantic.debug_source_id,
                 line_id,
                 column_id,
-                debug_info.compilation_unit_id,
-                debug_info.empty_string_id,
-                debug_info.flags_id,
+                non_semantic.compilation_unit_id,
+                non_semantic.empty_string_id,
+                non_semantic.flags_id,
                 line_id,
             ],
         )
@@ -877,13 +883,13 @@ impl Writer {
             let (arg_line_id, arg_column_id) = self.debug_location_ids(argument_span, debug_info);
             let local_variable_id = self.id_gen.next();
             Instruction::debug_local_variable(
-                debug_info.ext_inst_id,
+                non_semantic.ext_inst_id,
                 self.void_type,
                 local_variable_id,
                 &[
                     argument_name_id,
                     argument_type_id,
-                    debug_info.debug_source_id,
+                    non_semantic.debug_source_id,
                     arg_line_id,
                     arg_column_id,
                     debug_function_id,
@@ -910,13 +916,13 @@ impl Writer {
             let value_id = argument_value_ids(index);
             let debug_value_id = self.id_gen.next();
             prelude.body.push(Instruction::debug_value(
-                debug_info.ext_inst_id,
+                non_semantic.ext_inst_id,
                 self.void_type,
                 debug_value_id,
                 &[
                     debug_local_variable_id,
                     value_id,
-                    debug_info.empty_debug_expression_id,
+                    non_semantic.empty_debug_expression_id,
                 ],
             ));
         }
@@ -936,13 +942,15 @@ impl Writer {
         debug_function_id: Option<Word>,
         prelude: &mut Block,
     ) {
-        let (Some(debug_info), Some(debug_function_id)) = (debug_info, debug_function_id) else {
+        let Some(debug_info) = debug_info else {
             return;
         };
-        if !self.flags.contains(WriterFlags::DEBUG_INFO_NON_SEMANTIC) || debug_info.ext_inst_id == 0
-        {
+        let Some(non_semantic) = debug_info.non_semantic.as_ref() else {
             return;
-        }
+        };
+        let Some(debug_function_id) = debug_function_id else {
+            return;
+        };
 
         let name_id = self.make_debug_string_id(variable.name.as_deref(), debug_info);
         let type_id = self.debug_type_id(ir_module, debug_info, variable.ty);
@@ -951,13 +959,13 @@ impl Writer {
         let zero_id = self.debug_u32(0);
         let local_variable_id = self.id_gen.next();
         Instruction::debug_local_variable(
-            debug_info.ext_inst_id,
+            non_semantic.ext_inst_id,
             self.void_type,
             local_variable_id,
             &[
                 name_id,
                 type_id,
-                debug_info.debug_source_id,
+                non_semantic.debug_source_id,
                 line_id,
                 column_id,
                 debug_function_id,
@@ -968,13 +976,13 @@ impl Writer {
 
         let declare_id = self.id_gen.next();
         let declare = Instruction::debug_declare(
-            debug_info.ext_inst_id,
+            non_semantic.ext_inst_id,
             self.void_type,
             declare_id,
             &[
                 local_variable_id,
                 variable_id,
-                debug_info.empty_debug_expression_id,
+                non_semantic.empty_debug_expression_id,
             ],
         );
         prelude.body.push(declare);

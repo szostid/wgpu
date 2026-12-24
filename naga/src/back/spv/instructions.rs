@@ -396,7 +396,6 @@ impl super::Instruction {
         )
     }
 
-    #[allow(dead_code)]
     pub(super) fn debug_value(
         set_id: Word,
         void_type_id: Word,

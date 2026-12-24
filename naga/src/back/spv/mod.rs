@@ -1112,7 +1112,6 @@ pub struct Writer {
 
     debug_strings: Vec<Instruction>,
     debugs: Vec<Instruction>,
-    debug_declarations: Vec<Word>,
     annotations: Vec<Instruction>,
     debug_type_ids: crate::FastHashMap<DebugType, Word>,
     flags: WriterFlags,

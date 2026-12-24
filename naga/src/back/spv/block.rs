@@ -159,9 +159,7 @@ struct LoopContext {
 }
 
 #[derive(Debug)]
-pub(crate) struct DebugInfoInner<'a> {
-    pub source_code: &'a str,
-    pub source_file_id: Word,
+pub(crate) struct NonSemanticDebugInfo {
     pub ext_inst_id: Word,
     pub debug_source_id: Word,
     pub compilation_unit_id: Word,
@@ -170,6 +168,13 @@ pub(crate) struct DebugInfoInner<'a> {
     pub flags_id: Word,
     pub empty_debug_expression_id: Word,
     pub compiler_signature_id: Word,
+}
+
+#[derive(Debug)]
+pub(crate) struct DebugInfoInner<'a> {
+    pub source_code: &'a str,
+    pub source_file_id: Word,
+    pub non_semantic: Option<NonSemanticDebugInfo>,
 }
 
 impl Writer {

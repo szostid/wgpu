@@ -91,7 +91,6 @@ impl Writer {
             extensions_used: crate::FastIndexSet::default(),
             debug_strings: vec![],
             debugs: vec![],
-            debug_declarations: vec![],
             annotations: vec![],
             debug_type_ids: crate::FastHashMap::default(),
             flags: options.flags,
@@ -204,7 +203,6 @@ impl Writer {
             logical_layout: take(&mut self.logical_layout).reclaim(),
             debug_strings: take(&mut self.debug_strings).reclaim(),
             debugs: take(&mut self.debugs).reclaim(),
-            debug_declarations: take(&mut self.debug_declarations).reclaim(),
             annotations: take(&mut self.annotations).reclaim(),
             debug_type_ids: take(&mut self.debug_type_ids).reclaim(),
             lookup_type: take(&mut self.lookup_type).reclaim(),
@@ -4277,14 +4275,7 @@ impl Writer {
                 debug_info_inner = Some(DebugInfoInner {
                     source_code: debug_info.source_code,
                     source_file_id,
-                    ext_inst_id: 0,
-                    debug_source_id: 0,
-                    compilation_unit_id: 0,
-                    debug_info_none_id: 0,
-                    empty_string_id: 0,
-                    flags_id: 0,
-                    empty_debug_expression_id: 0,
-                    compiler_signature_id: 0,
+                    non_semantic: None,
                 });
 
                 // HACK: NSight fails to corellate source if both debug info and OpSource is present
