@@ -2,7 +2,7 @@ use alloc::{vec, vec::Vec};
 
 use spirv::{NonsemanticShaderDebuginfo100Op as DebugInfoOp, Op, Word};
 
-use super::{block::DebugInfoInner, helpers};
+use super::{block::DebugInfoInner, debug::DebugSourceLocationData, helpers};
 
 pub(super) enum Signedness {
     Unsigned = 0,
@@ -111,10 +111,16 @@ impl super::Instruction {
         id: Word,
         op: DebugInfoOp,
         operands: &[Word],
+        extra_operands: &[Word],
     ) -> Self {
-        Self::ext_inst(set_id, op as u32, void_type_id, id, operands)
+        let mut instruction = Self::ext_inst(set_id, op as u32, void_type_id, id, operands);
+        for operand in extra_operands {
+            instruction.add_operand(*operand);
+        }
+        instruction
     }
 
+    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugInfoNone
     pub(super) fn debug_info_none(set_id: Word, void_type_id: Word, id: Word) -> Self {
         Self::ext_inst(
             set_id,
@@ -125,331 +131,560 @@ impl super::Instruction {
         )
     }
 
-    pub(super) fn debug_source(
-        set_id: Word,
-        void_type_id: Word,
-        id: Word,
-        operands: &[Word],
-    ) -> Self {
-        Self::debug_inst(set_id, void_type_id, id, DebugInfoOp::DebugSource, operands)
-    }
-
-    pub(super) fn debug_source_continued(
-        set_id: Word,
-        void_type_id: Word,
-        id: Word,
-        operands: &[Word],
-    ) -> Self {
-        Self::debug_inst(
-            set_id,
-            void_type_id,
-            id,
-            DebugInfoOp::DebugSourceContinued,
-            operands,
-        )
-    }
-
+    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugCompilationUnit
     pub(super) fn debug_compilation_unit(
         set_id: Word,
         void_type_id: Word,
         id: Word,
-        operands: &[Word],
+        version: Word,
+        dwarf_version: Word,
+        source_id: Word,
+        language: Word,
     ) -> Self {
         Self::debug_inst(
             set_id,
             void_type_id,
             id,
             DebugInfoOp::DebugCompilationUnit,
-            operands,
+            &[version, dwarf_version, source_id, language],
+            &[],
         )
     }
 
-    pub(super) fn debug_type_function(
+    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugSource
+    pub(super) fn debug_source(
         set_id: Word,
         void_type_id: Word,
         id: Word,
-        operands: &[Word],
+        source_file_name: Word,
+        source_contents: Option<Word>,
     ) -> Self {
         Self::debug_inst(
             set_id,
             void_type_id,
             id,
-            DebugInfoOp::DebugTypeFunction,
-            operands,
+            DebugInfoOp::DebugSource,
+            &[source_file_name],
+            source_contents.as_ref().map_or(&[], std::slice::from_ref),
         )
     }
 
-    pub(super) fn debug_function(
+    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugSourceContinued
+    pub(super) fn debug_source_continued(
         set_id: Word,
         void_type_id: Word,
         id: Word,
-        operands: &[Word],
+        source_contents: Word,
     ) -> Self {
         Self::debug_inst(
             set_id,
             void_type_id,
             id,
-            DebugInfoOp::DebugFunction,
-            operands,
+            DebugInfoOp::DebugSourceContinued,
+            &[source_contents],
+            &[],
         )
     }
 
+    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugEntryPoint
     pub(super) fn debug_entry_point(
         set_id: Word,
         void_type_id: Word,
         id: Word,
-        operands: &[Word],
+        entry_point_id: Word,
+        compilation_unit: Word,
+        compiler_signature: Word,
+        cli_arguments: Word,
+        cwd: Option<Word>,
     ) -> Self {
         Self::debug_inst(
             set_id,
             void_type_id,
             id,
             DebugInfoOp::DebugEntryPoint,
-            operands,
+            &[
+                entry_point_id,
+                compilation_unit,
+                compiler_signature,
+                cli_arguments,
+            ],
+            cwd.as_ref().map_or(&[], std::slice::from_ref),
         )
     }
 
-    pub(super) fn debug_scope(
-        set_id: Word,
-        void_type_id: Word,
-        id: Word,
-        operands: &[Word],
-    ) -> Self {
-        Self::debug_inst(set_id, void_type_id, id, DebugInfoOp::DebugScope, operands)
-    }
-
-    pub(super) fn debug_function_definition(
-        set_id: Word,
-        void_type_id: Word,
-        id: Word,
-        operands: &[Word],
-    ) -> Self {
-        Self::debug_inst(
-            set_id,
-            void_type_id,
-            id,
-            DebugInfoOp::DebugFunctionDefinition,
-            operands,
-        )
-    }
-
-    pub(super) fn debug_line(
-        set_id: Word,
-        void_type_id: Word,
-        id: Word,
-        operands: &[Word],
-    ) -> Self {
-        Self::debug_inst(set_id, void_type_id, id, DebugInfoOp::DebugLine, operands)
-    }
-
-    pub(super) fn debug_no_line(set_id: Word, void_type_id: Word, id: Word) -> Self {
-        Self::debug_inst(set_id, void_type_id, id, DebugInfoOp::DebugNoLine, &[])
-    }
-
+    // https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypeBasic
     pub(super) fn debug_type_basic(
         set_id: Word,
         void_type_id: Word,
         id: Word,
-        operands: &[Word],
+        name: Word,
+        size: Word,
+        encoding: Word,
+        flags: Word,
+        fp_encoding: Option<Word>,
     ) -> Self {
         Self::debug_inst(
             set_id,
             void_type_id,
             id,
             DebugInfoOp::DebugTypeBasic,
-            operands,
+            &[name, size, encoding, flags],
+            fp_encoding.as_ref().map_or(&[], std::slice::from_ref),
         )
     }
 
-    pub(super) fn debug_type_vector(
-        set_id: Word,
-        void_type_id: Word,
-        id: Word,
-        operands: &[Word],
-    ) -> Self {
-        Self::debug_inst(
-            set_id,
-            void_type_id,
-            id,
-            DebugInfoOp::DebugTypeVector,
-            operands,
-        )
-    }
-
-    pub(super) fn debug_type_matrix(
-        set_id: Word,
-        void_type_id: Word,
-        id: Word,
-        operands: &[Word],
-    ) -> Self {
-        Self::debug_inst(
-            set_id,
-            void_type_id,
-            id,
-            DebugInfoOp::DebugTypeMatrix,
-            operands,
-        )
-    }
-
-    pub(super) fn debug_type_array(
-        set_id: Word,
-        void_type_id: Word,
-        id: Word,
-        operands: &[Word],
-    ) -> Self {
-        Self::debug_inst(
-            set_id,
-            void_type_id,
-            id,
-            DebugInfoOp::DebugTypeArray,
-            operands,
-        )
-    }
-
+    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypePointer
     pub(super) fn debug_type_pointer(
         set_id: Word,
         void_type_id: Word,
         id: Word,
-        operands: &[Word],
+        base_type: Word,
+        storage_class: Word,
+        flags: Word,
     ) -> Self {
         Self::debug_inst(
             set_id,
             void_type_id,
             id,
             DebugInfoOp::DebugTypePointer,
-            operands,
+            &[base_type, storage_class, flags],
+            &[],
         )
     }
 
+    // DebugTypeQualifier no implemented
+
+    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypeArray
+    pub(super) fn debug_type_array(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        base_type: Word,
+        component_count: Word,
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugTypeArray,
+            &[base_type, component_count],
+            &[],
+        )
+    }
+
+    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypeVector
+    pub(super) fn debug_type_vector(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        base_type: Word,
+        component_count: Word,
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugTypeVector,
+            &[base_type, component_count],
+            &[],
+        )
+    }
+
+    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypeMatrix
+    pub(super) fn debug_type_matrix(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        vector_type: Word,
+        vector_count: Word,
+        column_major: Word,
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugTypeMatrix,
+            &[vector_type, vector_count, column_major],
+            &[],
+        )
+    }
+
+    // DebugTypeVectorIdEXT not implemented
+    // DebugTypeCooperativeMatrixKHR todo (it is supported by wgpu)
+    // DebugTypedef not implemented
+
+    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypeFunction
+    pub(super) fn debug_type_function(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        flags: Word,
+        return_type: Word,
+        parameter_types: &[Word],
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugTypeFunction,
+            &[flags, return_type],
+            parameter_types,
+        )
+    }
+
+    // DebugTypeEnum not supported
+
+    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypeComposite
     pub(super) fn debug_type_composite(
         set_id: Word,
         void_type_id: Word,
         id: Word,
-        operands: &[Word],
+        name: Word,
+        tag: Word,
+        source: DebugSourceLocationData,
+        parent: Word,
+        linkage_name: Word,
+        size: Word,
+        flags: Word,
+        members: &[Word],
     ) -> Self {
         Self::debug_inst(
             set_id,
             void_type_id,
             id,
             DebugInfoOp::DebugTypeComposite,
-            operands,
+            &[
+                name,
+                tag,
+                source.source,
+                source.line,
+                source.column,
+                parent,
+                linkage_name,
+                size,
+                flags,
+            ],
+            members,
         )
     }
 
+    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugTypeMember
     pub(super) fn debug_type_member(
         set_id: Word,
         void_type_id: Word,
         id: Word,
-        operands: &[Word],
+        name: Word,
+        ty: Word,
+        source: DebugSourceLocationData,
+        offset: Word,
+        size: Word,
+        flags: Word,
+        value: Option<Word>,
     ) -> Self {
         Self::debug_inst(
             set_id,
             void_type_id,
             id,
             DebugInfoOp::DebugTypeMember,
-            operands,
+            &[
+                name,
+                ty,
+                source.source,
+                source.line,
+                source.column,
+                offset,
+                size,
+                flags,
+            ],
+            value.as_ref().map_or(&[], std::slice::from_ref),
         )
     }
 
-    pub(super) fn debug_local_variable(
-        set_id: Word,
-        void_type_id: Word,
-        id: Word,
-        operands: &[Word],
-    ) -> Self {
-        Self::debug_inst(
-            set_id,
-            void_type_id,
-            id,
-            DebugInfoOp::DebugLocalVariable,
-            operands,
-        )
-    }
+    // DebugTypeInheritance not supported
+    // DebugTypePtrToMember not supported
+    // DebugTypeTemplate* not supported
 
+    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugGlobalVariable
     pub(super) fn debug_global_variable(
         set_id: Word,
         void_type_id: Word,
         id: Word,
-        operands: &[Word],
+        name: Word,
+        ty: Word,
+        source: DebugSourceLocationData,
+        parent: Word,
+        linkage_name: Word,
+        variable: Word,
+        flags: Word,
+        static_member_declaration: Option<Word>,
     ) -> Self {
         Self::debug_inst(
             set_id,
             void_type_id,
             id,
             DebugInfoOp::DebugGlobalVariable,
-            operands,
+            &[
+                name,
+                ty,
+                source.source,
+                source.line,
+                source.column,
+                parent,
+                linkage_name,
+                variable,
+                flags,
+            ],
+            static_member_declaration
+                .as_ref()
+                .map_or(&[], std::slice::from_ref),
         )
     }
 
-    pub(super) fn debug_declare(
-        set_id: Word,
-        void_type_id: Word,
-        id: Word,
-        operands: &[Word],
-    ) -> Self {
-        Self::debug_inst(
-            set_id,
-            void_type_id,
-            id,
-            DebugInfoOp::DebugDeclare,
-            operands,
-        )
-    }
-
-    pub(super) fn debug_value(
-        set_id: Word,
-        void_type_id: Word,
-        id: Word,
-        operands: &[Word],
-    ) -> Self {
-        Self::debug_inst(set_id, void_type_id, id, DebugInfoOp::DebugValue, operands)
-    }
-
-    pub(super) fn debug_expression(
-        set_id: Word,
-        void_type_id: Word,
-        id: Word,
-        operands: &[Word],
-    ) -> Self {
-        Self::debug_inst(
-            set_id,
-            void_type_id,
-            id,
-            DebugInfoOp::DebugExpression,
-            operands,
-        )
-    }
-
-    pub(super) fn debug_lexical_block(
-        set_id: Word,
-        void_type_id: Word,
-        id: Word,
-        operands: &[Word],
-    ) -> Self {
-        Self::debug_inst(
-            set_id,
-            void_type_id,
-            id,
-            DebugInfoOp::DebugLexicalBlock,
-            operands,
-        )
-    }
-
-    #[allow(dead_code)]
+    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugFunctionDeclaration
     pub(super) fn debug_function_declaration(
         set_id: Word,
         void_type_id: Word,
         id: Word,
-        operands: &[Word],
+        name: Word,
+        ty: Word,
+        source: DebugSourceLocationData,
+        parent: Word,
+        linkage_name: Word,
+        flags: Word,
     ) -> Self {
         Self::debug_inst(
             set_id,
             void_type_id,
             id,
             DebugInfoOp::DebugFunctionDeclaration,
-            operands,
+            &[
+                name,
+                ty,
+                source.source,
+                source.line,
+                source.column,
+                parent,
+                linkage_name,
+                flags,
+            ],
+            &[],
         )
     }
+
+    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugFunction
+    pub(super) fn debug_function(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        name: Word,
+        ty: Word,
+        source: DebugSourceLocationData,
+        parent: Word,
+        linkage_name: Word,
+        flags: Word,
+        scope_line: Word,
+        declaration: Option<Word>,
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugFunction,
+            &[
+                name,
+                ty,
+                source.source,
+                source.line,
+                source.column,
+                parent,
+                linkage_name,
+                flags,
+                scope_line,
+            ],
+            declaration.as_ref().map_or(&[], std::slice::from_ref),
+        )
+    }
+
+    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugFunctionDefinition
+    pub(super) fn debug_function_definition(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        function: Word,
+        definition: Word,
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugFunctionDefinition,
+            &[function, definition],
+            &[],
+        )
+    }
+
+    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugLexicalBlock
+    pub(super) fn debug_lexical_block(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        source: DebugSourceLocationData,
+        parent: Word,
+        name: Option<Word>,
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugLexicalBlock,
+            &[source.source, source.line, source.column, parent],
+            name.as_ref().map_or(&[], std::slice::from_ref),
+        )
+    }
+
+    // DebugLexicalBlockDiscriminator not implemented
+
+    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugScope
+    pub(super) fn debug_scope(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        scope: Word,
+        inlined: Option<Word>,
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugScope,
+            &[scope],
+            inlined.as_ref().map_or(&[], std::slice::from_ref),
+        )
+    }
+
+    // DebugNoScope not implemented
+    // DebugInlinedAt not implemented (no support for inlining in naga for now)
+
+    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugLine
+    pub(super) fn debug_line(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        source: Word,
+        line_start: Word,
+        line_end: Word,
+        column_start: Word,
+        column_end: Word,
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugLine,
+            &[source, line_start, line_end, column_start, column_end],
+            &[],
+        )
+    }
+
+    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugNoLine
+    pub(super) fn debug_no_line(set_id: Word, void_type_id: Word, id: Word) -> Self {
+        Self::debug_inst(set_id, void_type_id, id, DebugInfoOp::DebugNoLine, &[], &[])
+    }
+
+    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugLocalVariable
+    pub(super) fn debug_local_variable(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        name: Word,
+        ty: Word,
+        source: DebugSourceLocationData,
+        parent: Word,
+        flags: Word,
+        arg_number: Option<Word>,
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugLocalVariable,
+            &[
+                name,
+                ty,
+                source.source,
+                source.line,
+                source.column,
+                parent,
+                flags,
+            ],
+            arg_number.as_ref().map_or(&[], std::slice::from_ref),
+        )
+    }
+
+    // DebugInlinedVariable not implemented
+
+    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugDeclare
+    pub(super) fn debug_declare(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        local_variable: Word,
+        variable: Word,
+        expression: Word,
+        indexes: &[Word],
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugDeclare,
+            &[local_variable, variable, expression],
+            indexes,
+        )
+    }
+
+    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugValue
+    pub(super) fn debug_value(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        local_variable: Word,
+        value: Word,
+        expression: Word,
+        indexes: &[Word],
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugValue,
+            &[local_variable, value, expression],
+            indexes,
+        )
+    }
+
+    // DebugOperation not supported (maybe would be nice)
+
+    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugExpression
+    pub(super) fn debug_expression(
+        set_id: Word,
+        void_type_id: Word,
+        id: Word,
+        operation: &[Word],
+    ) -> Self {
+        Self::debug_inst(
+            set_id,
+            void_type_id,
+            id,
+            DebugInfoOp::DebugExpression,
+            operation,
+            &[],
+        )
+    }
+
+    // DebugMacroDef/DebugMacroUndef not implemented
+    // DebugImportedEntity could be nice if we exposed multiple
+    // file sources for something like naga-oil or wesl
 
     //
     //  Annotation Instructions

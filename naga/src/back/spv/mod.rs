@@ -1037,17 +1037,6 @@ impl BlockContext<'_> {
         self.writer.get_numeric_type_id(numeric)
     }
 
-    fn push_debug_scope(&mut self, block: &mut Block) {
-        if let (Some(debug_info), Some(scope_id)) = (
-            self.debug_info,
-            self.debug_scope_id.or(self.debug_function_id),
-        ) {
-            block
-                .body
-                .push(self.writer.debug_scope_instruction(debug_info, scope_id));
-        }
-    }
-
     fn start_block(&mut self, label_id: Word) -> Block {
         let mut block = Block::new(label_id);
         self.push_debug_scope(&mut block);

@@ -165,7 +165,6 @@ pub(crate) struct NonSemanticDebugInfo {
     pub compilation_unit_id: Word,
     pub debug_info_none_id: Word,
     pub empty_string_id: Word,
-    pub flags_id: Word,
     pub empty_debug_expression_id: Word,
     pub compiler_signature_id: Word,
 }
@@ -3679,15 +3678,12 @@ impl BlockContext<'_> {
                         | Statement::Loop { .. })
                 ),
             ) {
-                if self
-                    .writer
-                    .flags
-                    .contains(WriterFlags::DEBUG_INFO_NON_SEMANTIC)
-                {
+                if let Some(non_semantic) = &debug_info.non_semantic {
                     let instruction = if span.is_defined() {
-                        self.writer.debug_line_instruction(debug_info, *span)
+                        self.writer
+                            .debug_line_instruction(debug_info, non_semantic, *span)
                     } else {
-                        self.writer.debug_no_line_instruction(debug_info)
+                        self.writer.debug_no_line_instruction(non_semantic)
                     };
                     block.body.push(instruction);
                 } else {
@@ -3913,15 +3909,12 @@ impl BlockContext<'_> {
                     // HACK the loop statement is begin with branch instruction,
                     // so we need to put debug info before merge instruction
                     if let Some(debug_info) = debug_info {
-                        if self
-                            .writer
-                            .flags
-                            .contains(WriterFlags::DEBUG_INFO_NON_SEMANTIC)
-                        {
+                        if let Some(non_semantic) = &debug_info.non_semantic {
                             let instruction = if span.is_defined() {
-                                self.writer.debug_line_instruction(debug_info, *span)
+                                self.writer
+                                    .debug_line_instruction(debug_info, non_semantic, *span)
                             } else {
-                                self.writer.debug_no_line_instruction(debug_info)
+                                self.writer.debug_no_line_instruction(non_semantic)
                             };
                             block.body.push(instruction);
                         } else {
