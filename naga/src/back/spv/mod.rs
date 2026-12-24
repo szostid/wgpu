@@ -1059,26 +1059,6 @@ pub struct Std140CompatTypeInfo {
     member_indices: Vec<u32>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DebugType {
-    Handle(Handle<crate::Type>),
-    Basic(crate::Scalar),
-    Vector(crate::Scalar, u32),
-    Matrix {
-        columns: u32,
-        rows: u32,
-        scalar: crate::Scalar,
-    },
-    Pointer {
-        base_id: Word,
-        storage_class: u32,
-    },
-    Array {
-        base_id: Word,
-        count: u32,
-    },
-}
-
 #[expect(missing_debug_implementations, reason = "would be way too verbose?")]
 pub struct Writer {
     physical_layout: PhysicalLayout,
@@ -1102,7 +1082,7 @@ pub struct Writer {
     debug_strings: Vec<Instruction>,
     debugs: Vec<Instruction>,
     annotations: Vec<Instruction>,
-    debug_type_ids: crate::FastHashMap<DebugType, Word>,
+    debug_type_ids: crate::FastHashMap<debug::DebugType, Word>,
     flags: WriterFlags,
     bounds_check_policies: BoundsCheckPolicies,
     zero_initialize_workgroup_memory: ZeroInitializeWorkgroupMemoryMode,

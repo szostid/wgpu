@@ -9,9 +9,29 @@ use super::{
 };
 use crate::{
     arena::Handle,
-    back::spv::{BlockContext, DebugType},
+    back::spv::BlockContext,
     proc::{Alignment, TypeResolution},
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum DebugType {
+    Handle(Handle<crate::Type>),
+    Basic(crate::Scalar),
+    Vector(crate::Scalar, u32),
+    Matrix {
+        columns: u32,
+        rows: u32,
+        scalar: crate::Scalar,
+    },
+    Pointer {
+        base_id: Word,
+        storage_class: u32,
+    },
+    Array {
+        base_id: Word,
+        count: u32,
+    },
+}
 
 /// Base type encodings used by [`Instruction::debug_type_basic`], not present in the spirv library
 /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#BaseTypeAttributeEncoding
@@ -783,6 +803,7 @@ impl Writer {
         Instruction::debug_info_none(ext_inst_id, self.void_type, debug_info_none_id)
             .to_words(&mut self.logical_layout.debug_declarations);
 
+        // todo: version 101 adds cooperative matrices and variable length vectors
         let version_id = self.get_constant_scalar(crate::Literal::U32(100));
         let dwarf_version_id = self.get_constant_scalar(crate::Literal::U32(4));
         let language_id = self.get_constant_scalar(crate::Literal::U32(language as u32));
