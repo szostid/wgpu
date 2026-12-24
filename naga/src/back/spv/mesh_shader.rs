@@ -807,6 +807,14 @@ impl super::Writer {
                     None,
                 ),
             );
+            let insert_at = block.body.len();
+            self.emit_debug_function_definition(
+                debug_info.as_ref(),
+                debug_function_id,
+                out_id,
+                &mut block,
+                insert_at,
+            );
             let local_invocation_index_id = self.id_gen.next();
             block.body.push(Instruction::load(
                 u32_id,
@@ -828,13 +836,6 @@ impl super::Writer {
                 loop_counter_primitives,
                 local_invocation_index_id,
             )?;
-            self.emit_debug_function_definition(
-                debug_info.as_ref(),
-                debug_function_id,
-                out_id,
-                &mut block,
-                2,
-            );
             function.consume(block, Instruction::return_void());
         }
         function.to_words(&mut self.logical_layout.function_definitions);
@@ -864,6 +865,13 @@ impl super::Writer {
 
         {
             let mut block = Block::new(self.id_gen.next());
+            self.emit_debug_function_definition(
+                debug_info.as_ref(),
+                debug_function_id,
+                out_id,
+                &mut block,
+                0,
+            );
             let result = self.id_gen.next();
             block.body.push(Instruction::function_call(
                 self.get_vec3u_type_id(),
@@ -1009,13 +1017,6 @@ impl super::Writer {
             };
             let ins =
                 self.write_entry_point_task_return(final_value, &mut block.body, task_payload)?;
-            self.emit_debug_function_definition(
-                debug_info.as_ref(),
-                debug_function_id,
-                out_id,
-                &mut block,
-                0,
-            );
             function.consume(block, ins);
         }
         function.to_words(&mut self.logical_layout.function_definitions);
