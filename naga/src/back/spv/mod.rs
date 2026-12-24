@@ -143,6 +143,7 @@ struct LogicalLayout {
     entry_points: Vec<Word>,
     execution_modes: Vec<Word>,
     debugs: Vec<Word>,
+    debug_declarations: Vec<Word>,
     annotations: Vec<Word>,
     declarations: Vec<Word>,
     function_declarations: Vec<Word>,
@@ -986,6 +987,8 @@ struct BlockContext<'w> {
 
     debug_info: Option<&'w block::DebugInfoInner<'w>>,
     debug_function_id: Option<Word>,
+    debug_scope_id: Option<Word>,
+    debug_named_expression_ids: crate::FastHashMap<Handle<crate::Expression>, Word>,
 }
 
 #[derive(Clone, Copy)]
@@ -1034,13 +1037,13 @@ impl BlockContext<'_> {
     }
 
     fn push_debug_scope(&mut self, block: &mut Block) {
-        if let (Some(debug_info), Some(debug_function_id)) =
-            (self.debug_info, self.debug_function_id)
-        {
-            block.body.push(
-                self.writer
-                    .debug_scope_instruction(debug_info, debug_function_id),
-            );
+        if let (Some(debug_info), Some(scope_id)) = (
+            self.debug_info,
+            self.debug_scope_id.or(self.debug_function_id),
+        ) {
+            block
+                .body
+                .push(self.writer.debug_scope_instruction(debug_info, scope_id));
         }
     }
 
@@ -1066,6 +1069,26 @@ pub struct Std140CompatTypeInfo {
     member_indices: Vec<u32>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DebugType {
+    Handle(Handle<crate::Type>),
+    Basic(crate::Scalar),
+    Vector(crate::Scalar, u32),
+    Matrix {
+        columns: u32,
+        rows: u32,
+        scalar: crate::Scalar,
+    },
+    Pointer {
+        base_id: Word,
+        storage_class: u32,
+    },
+    Array {
+        base_id: Word,
+        count: u32,
+    },
+}
+
 #[expect(missing_debug_implementations, reason = "would be way too verbose?")]
 pub struct Writer {
     physical_layout: PhysicalLayout,
@@ -1088,7 +1111,9 @@ pub struct Writer {
 
     debug_strings: Vec<Instruction>,
     debugs: Vec<Instruction>,
+    debug_declarations: Vec<Word>,
     annotations: Vec<Instruction>,
+    debug_type_ids: crate::FastHashMap<DebugType, Word>,
     flags: WriterFlags,
     bounds_check_policies: BoundsCheckPolicies,
     zero_initialize_workgroup_memory: ZeroInitializeWorkgroupMemoryMode,

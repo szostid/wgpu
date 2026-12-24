@@ -3,8 +3,8 @@ use spirv::Word;
 
 use crate::{
     back::spv::{
-        helpers::BindingDecorations, writer::FunctionInterface, Block, EntryPointContext, Error,
-        Instruction, WriterFlags,
+        block::DebugInfoInner, helpers::BindingDecorations, writer::FunctionInterface, Block,
+        EntryPointContext, Error, Instruction, WriterFlags,
     },
     non_max_u32::NonMaxU32,
     Handle,
@@ -765,6 +765,8 @@ impl super::Writer {
         &mut self,
         return_info: &MeshReturnInfo,
         inner_id: u32,
+        debug_info: &Option<DebugInfoInner>,
+        debug_function_id: Option<Word>,
     ) -> Result<u32, Error> {
         let out_id = self.id_gen.next();
         let mut function = super::Function::default();
@@ -826,6 +828,22 @@ impl super::Writer {
                 loop_counter_primitives,
                 local_invocation_index_id,
             )?;
+            if let (Some(debug_info), Some(debug_function_id)) =
+                (debug_info.as_ref(), debug_function_id)
+            {
+                if self.flags.contains(WriterFlags::DEBUG_INFO_NON_SEMANTIC) {
+                    let definition_id = self.id_gen.next();
+                    let definition = Instruction::debug_function_definition(
+                        debug_info.ext_inst_id,
+                        self.void_type,
+                        definition_id,
+                        &[debug_function_id, out_id],
+                    );
+                    let scope = self.debug_scope_instruction(debug_info, debug_function_id);
+                    block.body.insert(2, scope);
+                    block.body.insert(2, definition);
+                }
+            }
             function.consume(block, Instruction::return_void());
         }
         function.to_words(&mut self.logical_layout.function_definitions);
@@ -836,6 +854,8 @@ impl super::Writer {
         &mut self,
         task_payload: Word,
         inner_id: u32,
+        debug_info: &Option<DebugInfoInner>,
+        debug_function_id: Option<Word>,
     ) -> Result<u32, Error> {
         let out_id = self.id_gen.next();
         let mut function = super::Function::default();
@@ -998,6 +1018,22 @@ impl super::Writer {
             };
             let ins =
                 self.write_entry_point_task_return(final_value, &mut block.body, task_payload)?;
+            if let (Some(debug_info), Some(debug_function_id)) =
+                (debug_info.as_ref(), debug_function_id)
+            {
+                if self.flags.contains(WriterFlags::DEBUG_INFO_NON_SEMANTIC) {
+                    let definition_id = self.id_gen.next();
+                    let definition = Instruction::debug_function_definition(
+                        debug_info.ext_inst_id,
+                        self.void_type,
+                        definition_id,
+                        &[debug_function_id, out_id],
+                    );
+                    let scope = self.debug_scope_instruction(debug_info, debug_function_id);
+                    block.body.insert(0, scope);
+                    block.body.insert(0, definition);
+                }
+            }
             function.consume(block, ins);
         }
         function.to_words(&mut self.logical_layout.function_definitions);

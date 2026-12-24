@@ -168,6 +168,8 @@ pub(crate) struct DebugInfoInner<'a> {
     pub debug_info_none_id: Word,
     pub empty_string_id: Word,
     pub flags_id: Word,
+    pub empty_debug_expression_id: Word,
+    pub compiler_signature_id: Word,
 }
 
 impl Writer {
@@ -792,6 +794,89 @@ impl BlockContext<'_> {
         Ok(Some(result_id))
     }
 
+    pub(super) fn emit_named_expression_debug(
+        &mut self,
+        expr_handle: Handle<crate::Expression>,
+        block: &mut Block,
+    ) {
+        let Some(debug_info) = self.debug_info else {
+            return;
+        };
+
+        if !self
+            .writer
+            .flags
+            .contains(WriterFlags::DEBUG_INFO_NON_SEMANTIC)
+        {
+            return;
+        }
+
+        let Some(name) = self.ir_function.named_expressions.get(&expr_handle) else {
+            return;
+        };
+
+        if self.debug_named_expression_ids.contains_key(&expr_handle) {
+            return;
+        }
+
+        if matches!(
+            self.ir_function.expressions[expr_handle],
+            crate::Expression::FunctionArgument(_)
+        ) {
+            return;
+        }
+
+        let Some(debug_function_id) = self.debug_function_id else {
+            return;
+        };
+
+        let span = self.ir_function.expressions.get_span(expr_handle);
+
+        let value_id = self.cached[expr_handle];
+        let name_id = self.writer.make_debug_string_id(Some(name), debug_info);
+        let type_id = self.writer.get_debug_type(
+            self.ir_module,
+            debug_info,
+            &self.fun_info[expr_handle].ty,
+            span,
+        );
+        let (line_id, column_id) = self.writer.debug_location_ids(span, debug_info);
+        let parent = self.debug_scope_id.unwrap_or(debug_function_id);
+        let zero_id = self.writer.get_constant_scalar(crate::Literal::U32(0));
+
+        let local_variable_id = self.writer.id_gen.next();
+        Instruction::debug_local_variable(
+            debug_info.ext_inst_id,
+            self.writer.void_type,
+            local_variable_id,
+            &[
+                name_id,
+                type_id,
+                debug_info.debug_source_id,
+                line_id,
+                column_id,
+                parent,
+                zero_id,
+            ],
+        )
+        .to_words(&mut self.writer.logical_layout.debug_declarations);
+
+        let debug_value_id = self.writer.id_gen.next();
+        block.body.push(Instruction::debug_value(
+            debug_info.ext_inst_id,
+            self.writer.void_type,
+            debug_value_id,
+            &[
+                local_variable_id,
+                value_id,
+                debug_info.empty_debug_expression_id,
+            ],
+        ));
+
+        self.debug_named_expression_ids
+            .insert(expr_handle, local_variable_id);
+    }
+
     /// Cache an expression for a value.
     pub(super) fn cache_expression_value(
         &mut self,
@@ -1167,6 +1252,7 @@ impl BlockContext<'_> {
                                 );
 
                                 self.cached[expr_handle] = id;
+                                self.emit_named_expression_debug(expr_handle, block);
                                 return Ok(());
                             }
                             crate::TypeInner::CooperativeMatrix { .. } => spirv::Op::FAdd,
@@ -1196,6 +1282,7 @@ impl BlockContext<'_> {
                                 );
 
                                 self.cached[expr_handle] = id;
+                                self.emit_named_expression_debug(expr_handle, block);
                                 return Ok(());
                             }
                             crate::TypeInner::CooperativeMatrix { .. } => spirv::Op::FSub,
@@ -1214,6 +1301,7 @@ impl BlockContext<'_> {
                                     );
 
                                     self.cached[expr_handle] = id;
+                                    self.emit_named_expression_debug(expr_handle, block);
                                     return Ok(());
                                 }
                                 (Dimension::Vector, Dimension::Scalar) => {
@@ -1227,6 +1315,7 @@ impl BlockContext<'_> {
                                     );
 
                                     self.cached[expr_handle] = id;
+                                    self.emit_named_expression_debug(expr_handle, block);
                                     return Ok(());
                                 }
                                 (Dimension::Vector, Dimension::Matrix) => {
@@ -1544,6 +1633,7 @@ impl BlockContext<'_> {
                                 },
                             );
                             self.cached[expr_handle] = id;
+                            self.emit_named_expression_debug(expr_handle, block);
                             return Ok(());
                         }
                         _ => unreachable!(
@@ -1639,6 +1729,7 @@ impl BlockContext<'_> {
                         }
 
                         self.cached[expr_handle] = id;
+                        self.emit_named_expression_debug(expr_handle, block);
                         return Ok(());
                     }
                     Mf::Outer => MathOp::Custom(Instruction::binary(
@@ -2315,6 +2406,14 @@ impl BlockContext<'_> {
         };
 
         self.cached[expr_handle] = id;
+
+        // some expressions (like ptr load) emit id=0, which would fail
+        // to be looked up afterwards (self.cached throws unreachable!
+        // on id=0 lookups)
+        if id != 0 {
+            self.emit_named_expression_debug(expr_handle, block);
+        }
+
         Ok(())
     }
 
@@ -3622,6 +3721,56 @@ impl BlockContext<'_> {
         exit: BlockExit,
         loop_context: LoopContext,
         debug_info: Option<&DebugInfoInner>,
+        span: crate::Span,
+    ) -> Result<BlockExitDisposition, Error> {
+        let old_scope = self.debug_scope_id;
+
+        if let Some(debug_info) = debug_info {
+            if self
+                .writer
+                .flags
+                .contains(WriterFlags::DEBUG_INFO_NON_SEMANTIC)
+            {
+                let parent = self
+                    .debug_scope_id
+                    .or(self.debug_function_id)
+                    .unwrap_or(debug_info.debug_info_none_id);
+
+                let (line, column) = if span.is_defined() {
+                    let location = span.location(debug_info.source_code);
+                    (location.line_number, location.line_position)
+                } else {
+                    (0, 0)
+                };
+
+                let line_id = self.writer.get_constant_scalar(crate::Literal::U32(line));
+                let column_id = self.writer.get_constant_scalar(crate::Literal::U32(column));
+                let id = self.gen_id();
+                Instruction::debug_lexical_block(
+                    debug_info.ext_inst_id,
+                    self.writer.void_type,
+                    id,
+                    &[debug_info.debug_source_id, line_id, column_id, parent],
+                )
+                .to_words(&mut self.writer.logical_layout.debug_declarations);
+                self.debug_scope_id = Some(id);
+            }
+        }
+
+        let result =
+            self.write_block_unscoped(label_id, naga_block, exit, loop_context, debug_info);
+        self.debug_scope_id = old_scope;
+        result
+    }
+
+    /// Performs a [`Self::write_block`] for a block that does not have a lexical scope
+    fn write_block_unscoped(
+        &mut self,
+        label_id: Word,
+        naga_block: &crate::Block,
+        exit: BlockExit,
+        loop_context: LoopContext,
+        debug_info: Option<&DebugInfoInner>,
     ) -> Result<BlockExitDisposition, Error> {
         let mut block = self.start_block(label_id);
         for (statement, span) in naga_block.span_iter() {
@@ -3680,6 +3829,7 @@ impl BlockContext<'_> {
                         BlockExit::Branch { target: merge_id },
                         loop_context,
                         debug_info,
+                        *span,
                     )?;
 
                     match merge_used {
@@ -3741,6 +3891,7 @@ impl BlockContext<'_> {
                                 BlockExit::Branch { target: merge_id },
                                 loop_context,
                                 debug_info,
+                                *span,
                             )?;
                         }
                         if let Some(block_id) = reject_id {
@@ -3754,6 +3905,7 @@ impl BlockContext<'_> {
                                 BlockExit::Branch { target: merge_id },
                                 loop_context,
                                 debug_info,
+                                *span,
                             )?;
                         }
 
@@ -3843,6 +3995,7 @@ impl BlockContext<'_> {
                             },
                             inner_context,
                             debug_info,
+                            *span,
                         )?;
                     }
 
@@ -3915,6 +4068,7 @@ impl BlockContext<'_> {
                             break_id: Some(merge_id),
                         },
                         debug_info,
+                        *span,
                     )?;
 
                     let exit = match break_if {
@@ -3939,6 +4093,7 @@ impl BlockContext<'_> {
                             break_id: Some(merge_id),
                         },
                         debug_info,
+                        *span,
                     )?;
 
                     block = self.start_block(merge_id);
@@ -4089,6 +4244,11 @@ impl BlockContext<'_> {
                         self.writer.lookup_function[&local_function],
                         &self.temp_list,
                     ));
+
+                    // we need to emit result after expr is emitted (no fwd references are allowed)
+                    if let Some(result) = result {
+                        self.emit_named_expression_debug(result, &mut block);
+                    }
                 }
                 Statement::Atomic {
                     pointer,
@@ -4320,6 +4480,11 @@ impl BlockContext<'_> {
                     };
 
                     block.body.push(instruction);
+
+                    // we need to emit result after expr is emitted (no fwd references are allowed)
+                    if let Some(result) = result {
+                        self.emit_named_expression_debug(result, &mut block);
+                    }
                 }
                 Statement::ImageAtomic {
                     image,
@@ -4350,6 +4515,8 @@ impl BlockContext<'_> {
                         result_type_id,
                     )?;
                     self.cached[result] = id;
+                    self.emit_named_expression_debug(result, &mut block);
+
                     self.writer
                         .write_control_barrier(crate::Barrier::WORK_GROUP, &mut block.body);
                 }
@@ -4479,7 +4646,11 @@ impl BlockContext<'_> {
     ) -> Result<(), Error> {
         // We can ignore the `BlockExitDisposition` returned here because
         // `BlockExit::Return` doesn't refer to a block.
-        let _ = self.write_block(
+        //
+        // We use unscoped write_block because the DebugFunction that any
+        // function will already emit is already a lexical scope + we
+        // don't have a proper span of the whole body to even use here
+        let _ = self.write_block_unscoped(
             entry_id,
             &self.ir_function.body,
             BlockExit::Return,
