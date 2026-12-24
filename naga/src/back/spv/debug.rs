@@ -13,6 +13,67 @@ use crate::{
     proc::{Alignment, TypeResolution},
 };
 
+/// Base type encodings used by [`Instruction::debug_type_basic`], not present in the spirv library
+/// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#BaseTypeAttributeEncoding
+#[expect(unused, reason = "naga doesnt expose all scalar types")]
+enum DebugBaseTypeEncodings {
+    Unspecified = 0,
+    Address = 1,
+    Boolean = 2,
+    Float = 3,
+    Signed = 4,
+    SignedChar = 5,
+    Unsigned = 6,
+    UnsignedChar = 7,
+}
+
+impl From<crate::Scalar> for DebugBaseTypeEncodings {
+    fn from(scalar: crate::Scalar) -> Self {
+        match scalar.kind {
+            crate::ScalarKind::Bool => Self::Boolean,
+            crate::ScalarKind::Float => Self::Float,
+            crate::ScalarKind::Sint => Self::Signed,
+            crate::ScalarKind::Uint => Self::Unsigned,
+            crate::ScalarKind::AbstractInt | crate::ScalarKind::AbstractFloat => Self::Unspecified,
+        }
+    }
+}
+
+/// Composite type encodings, used by [`Instruction::debug_type_composite`], not present in the spirv library
+/// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#CompositeTypes
+#[expect(unused, reason = "naga doesnt expose classes or unions")]
+enum DebugCompositeTypes {
+    Class = 0,
+    Structure = 1,
+    Union = 2,
+}
+
+bitflags::bitflags! {
+    /// Debug info flags, not present in the spirv library
+    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugFlags
+    struct DebugInfoFlags: u32 {
+        const IS_PROTECTED = 1 << 0;
+        const IS_PRIVATE = 1 << 1;
+        const IS_PUBLIC = 1 << 0 | 1 << 1;
+        const IS_LOCAL = 1 << 2;
+        const IS_DEFINITION = 1 << 3;
+        const FWD_DECL = 1 << 4;
+        const ARTIFICIAL = 1 << 5;
+        const EXPLICIT = 1 << 6;
+        const PROTOTYPED = 1 << 7;
+        const OBJECT_POINTER = 1 << 8;
+        const STATIC_MEMBER = 1 << 9;
+        const INDIRECT_VARIABLE = 1 << 10;
+        const L_VALUE_REFERENCE = 1 << 11;
+        const R_VALUE_REFERENCE = 1 << 12;
+        const IS_OPTIMIZED = 1 << 13;
+        const IS_ENUM_CLASS = 1 << 14;
+        const TYPE_PASS_BY_VALUE = 1 << 15;
+        const TYPE_PASS_BY_REFERENCE = 1 << 16;
+        const UNKNOWN_PHYSICAL_LAYOUT = 1 << 17;
+    }
+}
+
 impl BlockContext<'_> {
     pub(super) fn emit_lexical_block_debug_info(
         &mut self,
@@ -136,18 +197,6 @@ impl Writer {
         self.debug_strings.push(Instruction::string(text, id));
         id
     }
-
-    const fn debug_scalar_encoding(scalar: crate::Scalar) -> u32 {
-        match scalar.kind {
-            crate::ScalarKind::Bool => 2,
-            crate::ScalarKind::Float => 3,
-            crate::ScalarKind::Sint => 4,
-            crate::ScalarKind::Uint => 6,
-            crate::ScalarKind::AbstractInt | crate::ScalarKind::AbstractFloat => 0,
-        }
-    }
-
-    const FLAG_UNKNOWN_PHYSICAL_LAYOUT: u32 = 1 << 17;
 
     pub(super) fn make_debug_string_id(
         &mut self,
@@ -337,7 +386,7 @@ impl Writer {
                     };
                     let name_id = self.make_debug_string_id(name, debug_info);
                     let size_id = self.debug_u32(scalar.width as u32 * BITS_PER_BYTE as u32);
-                    let encoding_id = self.debug_u32(Self::debug_scalar_encoding(scalar));
+                    let encoding_id = self.debug_u32(DebugBaseTypeEncodings::from(scalar) as u32);
                     let flags_id = self.debug_u32(0);
                     let id = self.id_gen.next();
                     Instruction::debug_type_basic(
@@ -494,8 +543,9 @@ impl Writer {
             } => {
                 let (line_id, column_id) = self.debug_location_ids(span, debug_info);
                 let name_id = self.make_debug_string_id(name, debug_info);
-                let tag_id = self.debug_u32(1);
-                let unknown_flags_id = self.debug_u32(Self::FLAG_UNKNOWN_PHYSICAL_LAYOUT);
+                let tag_id = self.debug_u32(DebugCompositeTypes::Structure as u32);
+                let unknown_flags_id =
+                    self.debug_u32(DebugInfoFlags::UNKNOWN_PHYSICAL_LAYOUT.bits());
                 let mut member_ids = Vec::with_capacity(members.len());
                 let mut max_member_end = 0u32;
                 for member in members {
@@ -569,7 +619,7 @@ impl Writer {
                 let name_id = self.make_debug_string(&mangled_name);
                 let tag_id = self.debug_u32(0);
                 let (line_id, column_id) = self.debug_location_ids(span, debug_info);
-                let flags_id = self.debug_u32(Self::FLAG_UNKNOWN_PHYSICAL_LAYOUT);
+                let flags_id = self.debug_u32(DebugInfoFlags::UNKNOWN_PHYSICAL_LAYOUT.bits());
                 Instruction::debug_type_composite(
                     non_semantic.ext_inst_id,
                     self.void_type,
