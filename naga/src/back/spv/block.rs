@@ -794,89 +794,6 @@ impl BlockContext<'_> {
         Ok(Some(result_id))
     }
 
-    pub(super) fn emit_named_expression_debug(
-        &mut self,
-        expr_handle: Handle<crate::Expression>,
-        block: &mut Block,
-    ) {
-        let Some(debug_info) = self.debug_info else {
-            return;
-        };
-
-        if !self
-            .writer
-            .flags
-            .contains(WriterFlags::DEBUG_INFO_NON_SEMANTIC)
-        {
-            return;
-        }
-
-        let Some(name) = self.ir_function.named_expressions.get(&expr_handle) else {
-            return;
-        };
-
-        if self.debug_named_expression_ids.contains_key(&expr_handle) {
-            return;
-        }
-
-        if matches!(
-            self.ir_function.expressions[expr_handle],
-            crate::Expression::FunctionArgument(_)
-        ) {
-            return;
-        }
-
-        let Some(debug_function_id) = self.debug_function_id else {
-            return;
-        };
-
-        let span = self.ir_function.expressions.get_span(expr_handle);
-
-        let value_id = self.cached[expr_handle];
-        let name_id = self.writer.make_debug_string_id(Some(name), debug_info);
-        let type_id = self.writer.get_debug_type(
-            self.ir_module,
-            debug_info,
-            &self.fun_info[expr_handle].ty,
-            span,
-        );
-        let (line_id, column_id) = self.writer.debug_location_ids(span, debug_info);
-        let parent = self.debug_scope_id.unwrap_or(debug_function_id);
-        let zero_id = self.writer.get_constant_scalar(crate::Literal::U32(0));
-
-        let local_variable_id = self.writer.id_gen.next();
-        Instruction::debug_local_variable(
-            debug_info.ext_inst_id,
-            self.writer.void_type,
-            local_variable_id,
-            &[
-                name_id,
-                type_id,
-                debug_info.debug_source_id,
-                line_id,
-                column_id,
-                parent,
-                zero_id,
-            ],
-        )
-        .to_words(&mut self.writer.logical_layout.debug_declarations);
-
-        let debug_value_id = self.writer.id_gen.next();
-        block.body.push(Instruction::debug_value(
-            debug_info.ext_inst_id,
-            self.writer.void_type,
-            debug_value_id,
-            &[
-                local_variable_id,
-                value_id,
-                debug_info.empty_debug_expression_id,
-            ],
-        ));
-
-        self.debug_named_expression_ids
-            .insert(expr_handle, local_variable_id);
-    }
-
     /// Cache an expression for a value.
     pub(super) fn cache_expression_value(
         &mut self,
@@ -3725,40 +3642,11 @@ impl BlockContext<'_> {
     ) -> Result<BlockExitDisposition, Error> {
         let old_scope = self.debug_scope_id;
 
-        if let Some(debug_info) = debug_info {
-            if self
-                .writer
-                .flags
-                .contains(WriterFlags::DEBUG_INFO_NON_SEMANTIC)
-            {
-                let parent = self
-                    .debug_scope_id
-                    .or(self.debug_function_id)
-                    .unwrap_or(debug_info.debug_info_none_id);
-
-                let (line, column) = if span.is_defined() {
-                    let location = span.location(debug_info.source_code);
-                    (location.line_number, location.line_position)
-                } else {
-                    (0, 0)
-                };
-
-                let line_id = self.writer.get_constant_scalar(crate::Literal::U32(line));
-                let column_id = self.writer.get_constant_scalar(crate::Literal::U32(column));
-                let id = self.gen_id();
-                Instruction::debug_lexical_block(
-                    debug_info.ext_inst_id,
-                    self.writer.void_type,
-                    id,
-                    &[debug_info.debug_source_id, line_id, column_id, parent],
-                )
-                .to_words(&mut self.writer.logical_layout.debug_declarations);
-                self.debug_scope_id = Some(id);
-            }
-        }
+        self.emit_lexical_block_debug_info(debug_info, span);
 
         let result =
             self.write_block_unscoped(label_id, naga_block, exit, loop_context, debug_info);
+
         self.debug_scope_id = old_scope;
         result
     }

@@ -97,6 +97,7 @@ are read-only.
 */
 
 mod block;
+mod debug;
 mod f16_polyfill;
 mod helpers;
 mod image;

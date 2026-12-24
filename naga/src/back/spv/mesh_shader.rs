@@ -828,22 +828,13 @@ impl super::Writer {
                 loop_counter_primitives,
                 local_invocation_index_id,
             )?;
-            if let (Some(debug_info), Some(debug_function_id)) =
-                (debug_info.as_ref(), debug_function_id)
-            {
-                if self.flags.contains(WriterFlags::DEBUG_INFO_NON_SEMANTIC) {
-                    let definition_id = self.id_gen.next();
-                    let definition = Instruction::debug_function_definition(
-                        debug_info.ext_inst_id,
-                        self.void_type,
-                        definition_id,
-                        &[debug_function_id, out_id],
-                    );
-                    let scope = self.debug_scope_instruction(debug_info, debug_function_id);
-                    block.body.insert(2, scope);
-                    block.body.insert(2, definition);
-                }
-            }
+            self.emit_debug_function_definition(
+                debug_info.as_ref(),
+                debug_function_id,
+                out_id,
+                &mut block,
+                2,
+            );
             function.consume(block, Instruction::return_void());
         }
         function.to_words(&mut self.logical_layout.function_definitions);
@@ -1018,22 +1009,13 @@ impl super::Writer {
             };
             let ins =
                 self.write_entry_point_task_return(final_value, &mut block.body, task_payload)?;
-            if let (Some(debug_info), Some(debug_function_id)) =
-                (debug_info.as_ref(), debug_function_id)
-            {
-                if self.flags.contains(WriterFlags::DEBUG_INFO_NON_SEMANTIC) {
-                    let definition_id = self.id_gen.next();
-                    let definition = Instruction::debug_function_definition(
-                        debug_info.ext_inst_id,
-                        self.void_type,
-                        definition_id,
-                        &[debug_function_id, out_id],
-                    );
-                    let scope = self.debug_scope_instruction(debug_info, debug_function_id);
-                    block.body.insert(0, scope);
-                    block.body.insert(0, definition);
-                }
-            }
+            self.emit_debug_function_definition(
+                debug_info.as_ref(),
+                debug_function_id,
+                out_id,
+                &mut block,
+                0,
+            );
             function.consume(block, ins);
         }
         function.to_words(&mut self.logical_layout.function_definitions);
