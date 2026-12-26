@@ -2,11 +2,7 @@ use alloc::{vec, vec::Vec};
 
 use spirv::{NonsemanticShaderDebuginfo100Op as DebugInfoOp, Op, Word};
 
-use super::{
-    block::{DebugInfoInner, DebugInfoMode},
-    debug::DebugSourceLocationData,
-    helpers,
-};
+use super::{debug::DebugSourceLocationData, helpers};
 
 pub(super) enum Signedness {
     Unsigned = 0,

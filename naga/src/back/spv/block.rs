@@ -3687,6 +3687,7 @@ impl BlockContext<'_> {
                     | Statement::Kill
                     | Statement::Return { .. }
                     | Statement::Loop { .. }
+                    | Statement::Emit(..)
             ) {
                 self.emit_debug_line(&mut block, debug_info, *span);
             }
@@ -3696,6 +3697,15 @@ impl BlockContext<'_> {
                     for handle in range.clone() {
                         // omit const expressions as we've already cached those
                         if !self.expression_constness.is_const(handle) {
+                            let expr_span = self.ir_function.expressions.get_span(handle);
+                            let emit_span = if expr_span.is_defined() {
+                                expr_span
+                            } else {
+                                *span
+                            };
+
+                            self.emit_debug_line(&mut block, debug_info, emit_span);
+
                             self.cache_expression_value(handle, &mut block)?;
                         }
                     }
