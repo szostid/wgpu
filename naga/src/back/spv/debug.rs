@@ -326,6 +326,11 @@ impl Writer {
         non_semantic: &NonSemanticDebugInfo,
         span: crate::Span,
     ) -> Instruction {
+        // note: emitting multiline spans is easy and very doable (by
+        // just constructing a span at the span.range().unwrap().end)
+        // but we would have to disable that for functions (the whole
+        // function would get highlighted before being stepped into)
+        // and loops (same thing) and then it gets wonky
         let location = self.make_debug_sourceloc(debug_info, non_semantic, span);
 
         let id = self.id_gen.next();
@@ -337,7 +342,7 @@ impl Writer {
             location.line,
             location.line,
             location.column,
-            location.column, // todo: emit different start/end columns?
+            location.column,
         )
     }
 
