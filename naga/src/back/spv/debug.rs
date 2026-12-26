@@ -1,5 +1,3 @@
-use core::num::NonZeroU32;
-
 use alloc::{format, vec::Vec};
 
 use spirv::Word;
@@ -122,29 +120,6 @@ impl BlockContext<'_> {
             .push(self.writer.debug_scope_instruction(non_semantic, scope_id));
     }
 
-    fn make_debug_sourceloc(
-        &mut self,
-        debug_info: &DebugInfoInner,
-        non_semantic: &NonSemanticDebugInfo,
-        span: crate::Span,
-    ) -> DebugSourceLocationData {
-        let (line, column) = if span.is_defined() {
-            let location = span.location(debug_info.source_code);
-            (location.line_number, location.line_position)
-        } else {
-            (0, 0)
-        };
-
-        let line_id = self.writer.get_constant_scalar(crate::Literal::U32(line));
-        let column_id = self.writer.get_constant_scalar(crate::Literal::U32(column));
-
-        DebugSourceLocationData {
-            source: non_semantic.debug_source_id,
-            line: line_id,
-            column: column_id,
-        }
-    }
-
     pub(super) fn emit_lexical_block_debug_info(
         &mut self,
         debug_info: Option<&DebugInfoInner>,
@@ -162,7 +137,9 @@ impl BlockContext<'_> {
             .or(self.debug_function_id)
             .unwrap_or(non_semantic.debug_info_none_id);
 
-        let source_loc = self.make_debug_sourceloc(debug_info, non_semantic, span);
+        let source_loc = self
+            .writer
+            .make_debug_sourceloc(debug_info, non_semantic, span);
 
         let id = self.gen_id();
         Instruction::debug_lexical_block(
@@ -219,10 +196,12 @@ impl BlockContext<'_> {
             &self.fun_info[expr_handle].ty,
             span,
         );
-        let source_loc = self.make_debug_sourceloc(debug_info, non_semantic, span);
+        let source_loc = self
+            .writer
+            .make_debug_sourceloc(debug_info, non_semantic, span);
 
         let parent = self.debug_scope_id.unwrap_or(debug_function_id);
-        let zero_id = self.writer.get_constant_scalar(crate::Literal::U32(0));
+        let no_flags_id = self.writer.make_debug_flags(DebugInfoFlags::empty());
 
         let local_variable_id = self.writer.id_gen.next();
         Instruction::debug_local_variable(
@@ -233,7 +212,7 @@ impl BlockContext<'_> {
             type_id,
             source_loc,
             parent,
-            zero_id,
+            no_flags_id,
             None,
         )
         .to_words(&mut self.writer.logical_layout.debug_declarations);
@@ -288,6 +267,10 @@ impl Writer {
             (_, Some(non_semantic)) => non_semantic.empty_string_id,
             _ => 0,
         }
+    }
+
+    fn make_debug_flags(&mut self, flags: DebugInfoFlags) -> Word {
+        self.get_constant_scalar(crate::Literal::U32(flags.bits()))
     }
 
     pub(super) fn debug_scope_instruction(
@@ -383,7 +366,7 @@ impl Writer {
 
         let default_name = format!("{:?}{}", scalar.kind, scalar.width * BITS_PER_BYTE);
 
-        let zero_id = self.get_constant_scalar(crate::Literal::U32(0));
+        let no_flags_id = self.make_debug_flags(DebugInfoFlags::empty());
         let name_id = self.make_debug_string(name.or(Some(&default_name)), debug_info);
         let size_id = self.get_constant_scalar(crate::Literal::U32(
             scalar.width as u32 * BITS_PER_BYTE as u32,
@@ -400,7 +383,7 @@ impl Writer {
             name_id,
             size_id,
             encoding_id,
-            zero_id,
+            no_flags_id,
             None,
         )
         .to_words(&mut self.logical_layout.debug_declarations);
@@ -529,7 +512,7 @@ impl Writer {
             return id;
         }
 
-        let zero_id = self.get_constant_scalar(crate::Literal::U32(0));
+        let no_flags_id = self.make_debug_flags(DebugInfoFlags::empty());
         let storage_class_id = self.get_constant_scalar(crate::Literal::U32(storage_class));
 
         let id = self.id_gen.next();
@@ -539,7 +522,7 @@ impl Writer {
             id,
             base_id,
             storage_class_id,
-            zero_id,
+            no_flags_id,
         )
         .to_words(&mut self.logical_layout.debug_declarations);
 
@@ -591,9 +574,7 @@ impl Writer {
         let name_id = self.make_debug_string(name, debug_info);
         let tag_id =
             self.get_constant_scalar(crate::Literal::U32(DebugCompositeTypes::Structure as u32));
-        let unknown_flags_id = self.get_constant_scalar(crate::Literal::U32(
-            DebugInfoFlags::UNKNOWN_PHYSICAL_LAYOUT.bits(),
-        ));
+        let unknown_flags_id = self.make_debug_flags(DebugInfoFlags::UNKNOWN_PHYSICAL_LAYOUT);
 
         let mut member_ids = Vec::with_capacity(members.len());
         let mut max_member_end = 0u32;
@@ -679,9 +660,8 @@ impl Writer {
         // UNKNOWN_PHYSICAL_LAYOUT like we do (makes sense), dxc seems inconsistent
         let tag_id =
             self.get_constant_scalar(crate::Literal::U32(DebugCompositeTypes::Class as u32));
-        let unknown_physical_layout_flags_id = self.get_constant_scalar(crate::Literal::U32(
-            DebugInfoFlags::UNKNOWN_PHYSICAL_LAYOUT.bits(),
-        ));
+        let unknown_physical_layout_flags_id =
+            self.make_debug_flags(DebugInfoFlags::UNKNOWN_PHYSICAL_LAYOUT);
 
         Instruction::debug_type_composite(
             non_semantic.ext_inst_id,
@@ -950,7 +930,7 @@ impl Writer {
             return;
         };
 
-        let zero_id = self.get_constant_scalar(crate::Literal::U32(0));
+        let no_flags_id = self.make_debug_flags(DebugInfoFlags::empty());
 
         for (handle, var) in ir_module.global_variables.iter() {
             let var_id = self.global_variables[handle].var_id;
@@ -977,7 +957,7 @@ impl Writer {
                 non_semantic.compilation_unit_id,
                 non_semantic.empty_string_id,
                 var_id,
-                zero_id,
+                no_flags_id,
                 None,
             )
             .to_words(&mut self.logical_layout.debug_declarations);
@@ -1010,7 +990,7 @@ impl Writer {
         .to_words(&mut self.logical_layout.debug_declarations);
     }
 
-    pub(super) fn emit_debug_function_definition(
+    fn emit_debug_function_definition(
         &mut self,
         debug_info: Option<&DebugInfoInner>,
         debug_function_id: Option<Word>,
@@ -1040,6 +1020,62 @@ impl Writer {
         block.body.insert(insert_at, definition);
     }
 
+    pub(super) fn emit_debug_wrapper_function(
+        &mut self,
+        debug_info: Option<&DebugInfoInner>,
+        function_id: Word,
+        wrapper_name: &str,
+        block: &mut Block,
+        insert_at: usize,
+    ) -> Option<Word> {
+        let debug_info = debug_info?;
+        let non_semantic = debug_info.non_semantic.as_ref()?;
+
+        let no_flags_id = self.make_debug_flags(DebugInfoFlags::empty());
+        let func_flags_id =
+            self.make_debug_flags(DebugInfoFlags::IS_DEFINITION | DebugInfoFlags::ARTIFICIAL);
+
+        let debug_type_id = self.id_gen.next();
+        Instruction::debug_type_function(
+            non_semantic.ext_inst_id,
+            self.void_type,
+            debug_type_id,
+            no_flags_id,
+            self.void_type,
+            &[],
+        )
+        .to_words(&mut self.logical_layout.debug_declarations);
+
+        let location = self.make_debug_sourceloc(debug_info, non_semantic, crate::Span::UNDEFINED);
+        let name_id = self.make_debug_string(Some(wrapper_name), debug_info);
+
+        let wrapper_debug_function_id = self.id_gen.next();
+        Instruction::debug_function(
+            non_semantic.ext_inst_id,
+            self.void_type,
+            wrapper_debug_function_id,
+            name_id,
+            debug_type_id,
+            location,
+            non_semantic.compilation_unit_id,
+            non_semantic.empty_string_id,
+            func_flags_id,
+            location.line,
+            None,
+        )
+        .to_words(&mut self.logical_layout.debug_declarations);
+
+        self.emit_debug_function_definition(
+            Some(debug_info),
+            Some(wrapper_debug_function_id),
+            function_id,
+            block,
+            insert_at,
+        );
+
+        Some(wrapper_debug_function_id)
+    }
+
     pub(super) fn emit_debug_function(
         &mut self,
         ir_module: &crate::Module,
@@ -1047,14 +1083,14 @@ impl Writer {
         debug_info: Option<&DebugInfoInner>,
         function_id: Word,
         function_span: crate::Span,
-        is_wrapped: bool,
         prelude: &mut Block,
         argument_value_ids: impl Fn(usize) -> Word,
     ) -> Option<Word> {
         let debug_info = debug_info?;
         let non_semantic = debug_info.non_semantic.as_ref()?;
 
-        let zero_id = self.get_constant_scalar(crate::Literal::U32(0));
+        let no_flags_id = self.make_debug_flags(DebugInfoFlags::empty());
+        let is_definition_flags_id = self.make_debug_flags(DebugInfoFlags::IS_DEFINITION);
 
         let return_debug_type_id = ir_function
             .result
@@ -1074,7 +1110,7 @@ impl Writer {
             non_semantic.ext_inst_id,
             self.void_type,
             debug_type_id,
-            zero_id,
+            no_flags_id,
             return_debug_type_id,
             &func_args,
         )
@@ -1093,7 +1129,7 @@ impl Writer {
             location,
             non_semantic.compilation_unit_id,
             non_semantic.empty_string_id,
-            zero_id,
+            is_definition_flags_id,
             location.line,
             None,
         )
@@ -1130,7 +1166,7 @@ impl Writer {
                     argument_type_id,
                     location,
                     debug_function_id,
-                    zero_id,
+                    no_flags_id,
                     Some(arg_number_id),
                 )
                 .to_words(&mut self.logical_layout.debug_declarations);
@@ -1139,30 +1175,26 @@ impl Writer {
             })
             .collect::<Vec<_>>();
 
-        if !is_wrapped {
-            self.emit_debug_function_definition(
-                Some(debug_info),
-                Some(debug_function_id),
-                function_id,
-                prelude,
-                0,
-            );
+        self.emit_debug_function_definition(
+            Some(debug_info),
+            Some(debug_function_id),
+            function_id,
+            prelude,
+            0,
+        );
 
-            for (idx, debug_local_variable_id) in
-                argument_local_variable_ids.into_iter().enumerate()
-            {
-                let value_id = argument_value_ids(idx);
-                let debug_value_id = self.id_gen.next();
-                prelude.body.push(Instruction::debug_value(
-                    non_semantic.ext_inst_id,
-                    self.void_type,
-                    debug_value_id,
-                    debug_local_variable_id,
-                    value_id,
-                    non_semantic.empty_debug_expression_id,
-                    &[],
-                ));
-            }
+        for (idx, debug_local_variable_id) in argument_local_variable_ids.into_iter().enumerate() {
+            let value_id = argument_value_ids(idx);
+            let debug_value_id = self.id_gen.next();
+            prelude.body.push(Instruction::debug_value(
+                non_semantic.ext_inst_id,
+                self.void_type,
+                debug_value_id,
+                debug_local_variable_id,
+                value_id,
+                non_semantic.empty_debug_expression_id,
+                &[],
+            ));
         }
 
         Some(debug_function_id)
@@ -1190,7 +1222,7 @@ impl Writer {
             return;
         };
 
-        let zero_id = self.get_constant_scalar(crate::Literal::U32(0));
+        let no_flags_id = self.make_debug_flags(DebugInfoFlags::empty());
 
         let location = self.make_debug_sourceloc(
             debug_info,
@@ -1209,7 +1241,7 @@ impl Writer {
             type_id,
             location,
             debug_function_id,
-            zero_id,
+            no_flags_id,
             None,
         )
         .to_words(&mut self.logical_layout.debug_declarations);

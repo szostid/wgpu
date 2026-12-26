@@ -766,8 +766,7 @@ impl super::Writer {
         return_info: &MeshReturnInfo,
         inner_id: u32,
         debug_info: &Option<DebugInfoInner>,
-        debug_function_id: Option<Word>,
-    ) -> Result<u32, Error> {
+    ) -> Result<(Word, Option<Word>), Error> {
         let out_id = self.id_gen.next();
         let mut function = super::Function::default();
         let lookup_function_type = super::LookupFunctionType {
@@ -782,6 +781,7 @@ impl super::Writer {
             function_type,
         ));
         let u32_id = self.get_u32_type_id();
+        let debug_wrapper_id;
         {
             let mut block = Block::new(self.id_gen.next());
             // A general function variable that we guarantee to allow in the final return. It must be
@@ -808,10 +808,10 @@ impl super::Writer {
                 ),
             );
             let insert_at = block.body.len();
-            self.emit_debug_function_definition(
+            debug_wrapper_id = self.emit_debug_wrapper_function(
                 debug_info.as_ref(),
-                debug_function_id,
                 out_id,
+                "naga_mesh_wrapper",
                 &mut block,
                 insert_at,
             );
@@ -839,7 +839,7 @@ impl super::Writer {
             function.consume(block, Instruction::return_void());
         }
         function.to_words(&mut self.logical_layout.function_definitions);
-        Ok(out_id)
+        Ok((out_id, debug_wrapper_id))
     }
 
     pub(super) fn write_task_shader_wrapper(
@@ -847,8 +847,7 @@ impl super::Writer {
         task_payload: Word,
         inner_id: u32,
         debug_info: &Option<DebugInfoInner>,
-        debug_function_id: Option<Word>,
-    ) -> Result<u32, Error> {
+    ) -> Result<(Word, Option<Word>), Error> {
         let out_id = self.id_gen.next();
         let mut function = super::Function::default();
         let lookup_function_type = super::LookupFunctionType {
@@ -862,13 +861,13 @@ impl super::Writer {
             spirv::FunctionControl::empty(),
             function_type,
         ));
-
+        let debug_wrapper_id;
         {
             let mut block = Block::new(self.id_gen.next());
-            self.emit_debug_function_definition(
+            debug_wrapper_id = self.emit_debug_wrapper_function(
                 debug_info.as_ref(),
-                debug_function_id,
                 out_id,
+                "naga_task_wrapper",
                 &mut block,
                 0,
             );
@@ -1020,6 +1019,6 @@ impl super::Writer {
             function.consume(block, ins);
         }
         function.to_words(&mut self.logical_layout.function_definitions);
-        Ok(out_id)
+        Ok((out_id, debug_wrapper_id))
     }
 }

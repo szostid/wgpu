@@ -195,7 +195,7 @@ impl super::Instruction {
         compilation_unit: Word,
         compiler_signature: Word,
         cli_arguments: Word,
-        cwd: Option<Word>,
+        cwd: Option<Word>, // >= DebugInfo.102
     ) -> Self {
         Self::debug_inst(
             set_id,
@@ -221,7 +221,7 @@ impl super::Instruction {
         size: Word,
         encoding: Word,
         flags: Word,
-        fp_encoding: Option<Word>,
+        fp_encoding: Option<Word>, // >= DebugInfo.101
     ) -> Self {
         Self::debug_inst(
             set_id,
@@ -440,36 +440,7 @@ impl super::Instruction {
         )
     }
 
-    /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugFunctionDeclaration
-    pub(super) fn debug_function_declaration(
-        set_id: Word,
-        void_type_id: Word,
-        id: Word,
-        name: Word,
-        ty: Word,
-        source: DebugSourceLocationData,
-        parent: Word,
-        linkage_name: Word,
-        flags: Word,
-    ) -> Self {
-        Self::debug_inst(
-            set_id,
-            void_type_id,
-            id,
-            DebugInfoOp::DebugFunctionDeclaration,
-            &[
-                name,
-                ty,
-                source.source,
-                source.line,
-                source.column,
-                parent,
-                linkage_name,
-                flags,
-            ],
-            &[],
-        )
-    }
+    // DebugFunctionDeclaration not implemented (no forward declarations)
 
     /// https://github.khronos.org/SPIRV-Registry/nonsemantic/NonSemantic.Shader.DebugInfo.html#DebugFunction
     pub(super) fn debug_function(

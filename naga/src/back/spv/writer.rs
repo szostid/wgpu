@@ -1801,16 +1801,12 @@ impl Writer {
             }
         }
 
-        let is_wrapped = interface.is_some()
-            && (ep_context.mesh_state.is_some() || ep_context.task_payload_variable_id.is_some());
-
         let debug_function_id = self.emit_debug_function(
             ir_module,
             ir_function,
             debug_info.as_ref(),
             function_id,
             function_span,
-            is_wrapped,
             &mut prelude,
             |index| {
                 if interface.is_some() {
@@ -2101,23 +2097,21 @@ impl Writer {
 
         function.to_words(&mut self.logical_layout.function_definitions);
 
-        let id = if let Some(EntryPointContext {
+        if let Some(EntryPointContext {
             mesh_state: Some(ref mesh_state),
             ..
         }) = function.entry_point_context
         {
-            self.write_mesh_shader_wrapper(mesh_state, function_id, debug_info, debug_function_id)?
+            self.write_mesh_shader_wrapper(mesh_state, function_id, debug_info)
         } else if let Some(EntryPointContext {
             task_payload_variable_id: Some(tp),
             ..
         }) = function.entry_point_context
         {
-            self.write_task_shader_wrapper(tp, function_id, debug_info, debug_function_id)?
+            self.write_task_shader_wrapper(tp, function_id, debug_info)
         } else {
-            function_id
-        };
-
-        Ok((id, debug_function_id))
+            Ok((function_id, debug_function_id))
+        }
     }
 
     fn write_execution_mode(
