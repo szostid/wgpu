@@ -165,7 +165,7 @@ impl super::Instruction {
             id,
             DebugInfoOp::DebugSource,
             &[source_file_name],
-            source_contents.as_ref().map_or(&[], std::slice::from_ref),
+            source_contents.as_ref().map_or(&[], core::slice::from_ref),
         )
     }
 
@@ -208,7 +208,7 @@ impl super::Instruction {
                 compiler_signature,
                 cli_arguments,
             ],
-            cwd.as_ref().map_or(&[], std::slice::from_ref),
+            cwd.as_ref().map_or(&[], core::slice::from_ref),
         )
     }
 
@@ -229,7 +229,7 @@ impl super::Instruction {
             id,
             DebugInfoOp::DebugTypeBasic,
             &[name, size, encoding, flags],
-            fp_encoding.as_ref().map_or(&[], std::slice::from_ref),
+            fp_encoding.as_ref().map_or(&[], core::slice::from_ref),
         )
     }
 
@@ -396,7 +396,7 @@ impl super::Instruction {
                 size,
                 flags,
             ],
-            value.as_ref().map_or(&[], std::slice::from_ref),
+            value.as_ref().map_or(&[], core::slice::from_ref),
         )
     }
 
@@ -436,7 +436,7 @@ impl super::Instruction {
             ],
             static_member_declaration
                 .as_ref()
-                .map_or(&[], std::slice::from_ref),
+                .map_or(&[], core::slice::from_ref),
         )
     }
 
@@ -501,7 +501,7 @@ impl super::Instruction {
                 flags,
                 scope_line,
             ],
-            declaration.as_ref().map_or(&[], std::slice::from_ref),
+            declaration.as_ref().map_or(&[], core::slice::from_ref),
         )
     }
 
@@ -538,7 +538,7 @@ impl super::Instruction {
             id,
             DebugInfoOp::DebugLexicalBlock,
             &[source.source, source.line, source.column, parent],
-            name.as_ref().map_or(&[], std::slice::from_ref),
+            name.as_ref().map_or(&[], core::slice::from_ref),
         )
     }
 
@@ -558,7 +558,7 @@ impl super::Instruction {
             id,
             DebugInfoOp::DebugScope,
             &[scope],
-            inlined.as_ref().map_or(&[], std::slice::from_ref),
+            inlined.as_ref().map_or(&[], core::slice::from_ref),
         )
     }
 
@@ -617,7 +617,7 @@ impl super::Instruction {
                 parent,
                 flags,
             ],
-            arg_number.as_ref().map_or(&[], std::slice::from_ref),
+            arg_number.as_ref().map_or(&[], core::slice::from_ref),
         )
     }
 
