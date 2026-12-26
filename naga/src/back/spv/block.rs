@@ -3678,6 +3678,10 @@ impl BlockContext<'_> {
         debug_info: Option<&DebugInfoInner>,
     ) -> Result<BlockExitDisposition, Error> {
         let mut block = self.start_block(label_id);
+
+        let is_non_semantic =
+            debug_info.is_some_and(|info| matches!(info.mode, DebugInfoMode::NonSemantic(_)));
+
         for (statement, span) in naga_block.span_iter() {
             if !matches!(
                 statement,
@@ -3694,17 +3698,27 @@ impl BlockContext<'_> {
 
             match *statement {
                 Statement::Emit(ref range) => {
+                    // non_semantic emits the line for every expression's span for better
+                    // step-by-step debugging, but it doesn't really matter otherwise, so
+                    // otherwise we keep the input the same as before (by reverting the
+                    // earlier Statement::Emit skip)
+                    if !is_non_semantic {
+                        self.emit_debug_line(&mut block, debug_info, *span);
+                    }
+
                     for handle in range.clone() {
                         // omit const expressions as we've already cached those
                         if !self.expression_constness.is_const(handle) {
-                            let expr_span = self.ir_function.expressions.get_span(handle);
-                            let emit_span = if expr_span.is_defined() {
-                                expr_span
-                            } else {
-                                *span
-                            };
+                            if is_non_semantic {
+                                let expr_span = self.ir_function.expressions.get_span(handle);
+                                let emit_span = if expr_span.is_defined() {
+                                    expr_span
+                                } else {
+                                    *span
+                                };
 
-                            self.emit_debug_line(&mut block, debug_info, emit_span);
+                                self.emit_debug_line(&mut block, debug_info, emit_span);
+                            }
 
                             self.cache_expression_value(handle, &mut block)?;
                         }
