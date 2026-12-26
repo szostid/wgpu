@@ -2,7 +2,11 @@ use alloc::{vec, vec::Vec};
 
 use spirv::{NonsemanticShaderDebuginfo100Op as DebugInfoOp, Op, Word};
 
-use super::{block::DebugInfoInner, debug::DebugSourceLocationData, helpers};
+use super::{
+    block::{DebugInfoInner, DebugInfoMode},
+    debug::DebugSourceLocationData,
+    helpers,
+};
 
 pub(super) enum Signedness {
     Unsigned = 0,
@@ -34,15 +38,14 @@ impl super::Instruction {
     pub(super) fn source(
         source_language: spirv::SourceLanguage,
         version: u32,
-        source: &Option<DebugInfoInner>,
+        source_file_id: Word,
+        source_code: &str,
     ) -> Self {
         let mut instruction = Self::new(Op::Source);
         instruction.add_operand(source_language as u32);
         instruction.add_operands(helpers::bytes_to_words(&version.to_le_bytes()));
-        if let Some(source) = source.as_ref() {
-            instruction.add_operand(source.source_file_id);
-            instruction.add_operands(helpers::string_to_words(source.source_code));
-        }
+        instruction.add_operand(source_file_id);
+        instruction.add_operands(helpers::string_to_words(source_code));
         instruction
     }
 
@@ -55,30 +58,34 @@ impl super::Instruction {
     pub(super) fn source_auto_continued(
         source_language: spirv::SourceLanguage,
         version: u32,
-        source: &Option<DebugInfoInner>,
+        source_file_id: Word,
+        source_code: &str,
     ) -> Vec<Self> {
-        let mut instructions = vec![];
-
-        let with_continue = source.as_ref().and_then(|debug_info| {
-            (debug_info.source_code.len() > u16::MAX as usize).then_some(debug_info)
-        });
-        if let Some(debug_info) = with_continue {
-            let mut instruction = Self::new(Op::Source);
-            instruction.add_operand(source_language as u32);
-            instruction.add_operands(helpers::bytes_to_words(&version.to_le_bytes()));
-
-            let words = helpers::string_to_byte_chunks(debug_info.source_code, u16::MAX as usize);
-            instruction.add_operand(debug_info.source_file_id);
-            instruction.add_operands(helpers::debug_str_bytes_to_words(words[0]));
-            instructions.push(instruction);
-            for word_bytes in words[1..].iter() {
-                let instruction_continue = Self::source_continued(word_bytes);
-                instructions.push(instruction_continue);
-            }
-        } else {
-            let instruction = Self::source(source_language, version, source);
-            instructions.push(instruction);
+        if source_code.len() <= u16::MAX as usize {
+            return vec![Self::source(
+                source_language,
+                version,
+                source_file_id,
+                source_code,
+            )];
         }
+
+        let words = helpers::string_to_byte_chunks(source_code, u16::MAX as usize);
+        let mut instructions = Vec::with_capacity(words.len());
+
+        let mut instruction = Self::new(Op::Source);
+        instruction.add_operand(source_language as u32);
+        instruction.add_operands(helpers::bytes_to_words(&version.to_le_bytes()));
+
+        instruction.add_operand(source_file_id);
+        instruction.add_operands(helpers::debug_str_bytes_to_words(words[0]));
+        instructions.push(instruction);
+
+        for word_bytes in words[1..].iter() {
+            let instruction_continue = Self::source_continued(word_bytes);
+            instructions.push(instruction_continue);
+        }
+
         instructions
     }
 

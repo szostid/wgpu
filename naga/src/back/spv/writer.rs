@@ -5,7 +5,7 @@ use hashbrown::hash_map::Entry;
 use spirv::Word;
 
 use super::{
-    block::DebugInfoInner,
+    block::{DebugInfoInner, DebugInfoMode},
     helpers::{contains_builtin, global_needs_wrapper, map_storage_class},
     Block, BlockContext, CachedConstant, CachedExpressions, CooperativeType, DebugInfo,
     EntryPointContext, Error, ExternalTexture, Function, FunctionArgument, GlobalVariable,
@@ -4257,39 +4257,41 @@ impl Writer {
         Instruction::ext_inst_import(self.gl450_ext_inst_id, "GLSL.std.450")
             .to_words(&mut self.logical_layout.ext_inst_imports);
 
-        let mut debug_info_inner = None;
-        if self.flags.contains(WriterFlags::DEBUG)
-            || self.flags.contains(WriterFlags::DEBUG_INFO_NON_SEMANTIC)
-        {
-            if let Some(debug_info) = debug_info.as_ref() {
+        let debug_info_inner = match &debug_info {
+            Some(debug_info)
+                if self
+                    .flags
+                    .intersects(WriterFlags::DEBUG | WriterFlags::DEBUG_INFO_NON_SEMANTIC) =>
+            {
                 let source_file_id = self.id_gen.next();
                 self.debug_strings
                     .push(Instruction::string(debug_info.file_name, source_file_id));
 
-                debug_info_inner = Some(DebugInfoInner {
-                    source_code: debug_info.source_code,
+                let mode = if let Some(non_semantic) = self.emit_debug_info(
+                    debug_info.source_code,
                     source_file_id,
-                    non_semantic: None,
-                });
-
-                // HACK: NSight fails to corellate source if both debug info and OpSource is present
-                // (reports "No HL source files found in the shader debug info" even though it reports
-                // "Successfully got embedded source debug info from shader bytecode") so we can only
-                // emit OpSource if not emitting VK_KHR_shader_non_semantic_info
-                if self.flags.contains(WriterFlags::DEBUG)
-                    && !self.flags.contains(WriterFlags::DEBUG_INFO_NON_SEMANTIC)
-                {
+                    debug_info.language,
+                ) {
+                    DebugInfoMode::NonSemantic(non_semantic)
+                } else {
                     self.debug_strings
                         .append(&mut Instruction::source_auto_continued(
                             debug_info.language,
                             0,
-                            &debug_info_inner,
+                            source_file_id,
+                            debug_info.source_code,
                         ));
-                }
 
-                self.emit_debug_info(debug_info_inner.as_mut().unwrap(), debug_info.language);
+                    DebugInfoMode::Line { source_file_id }
+                };
+
+                Some(DebugInfoInner {
+                    source_code: debug_info.source_code,
+                    mode,
+                })
             }
-        }
+            _ => None,
+        };
 
         // Validated type handles refer only to earlier types. Classify each type once,
         // including shared children of arrays and structs.

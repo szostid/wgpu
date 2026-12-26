@@ -169,11 +169,24 @@ pub(crate) struct NonSemanticDebugInfo {
     pub compiler_signature_id: Word,
 }
 
+/// The mode in which [`DebugInfoInner`] is working.
+///
+/// Both can be present in theory, but in practice; NSight fails to
+/// corellate source if both Non-Semantic and OpSource+OpLine is are
+/// used (reports "No HL source files found in the shader debug info"
+/// even though it reports "Successfully got embedded source debug info
+/// from shader bytecode") so we can only emit OpSource+OpLine if not
+/// emitting VK_KHR_shader_non_semantic_info
+#[derive(Debug)]
+pub(crate) enum DebugInfoMode {
+    Line { source_file_id: Word },
+    NonSemantic(NonSemanticDebugInfo),
+}
+
 #[derive(Debug)]
 pub(crate) struct DebugInfoInner<'a> {
     pub source_code: &'a str,
-    pub source_file_id: Word,
-    pub non_semantic: Option<NonSemanticDebugInfo>,
+    pub mode: DebugInfoMode,
 }
 
 impl Writer {
@@ -3666,38 +3679,18 @@ impl BlockContext<'_> {
     ) -> Result<BlockExitDisposition, Error> {
         let mut block = self.start_block(label_id);
         for (statement, span) in naga_block.span_iter() {
-            if let (Some(debug_info), false) = (
-                debug_info,
-                matches!(
-                    statement,
-                    &(Statement::Block(..)
-                        | Statement::Break
-                        | Statement::Continue
-                        | Statement::Kill
-                        | Statement::Return { .. }
-                        | Statement::Loop { .. })
-                ),
+            if !matches!(
+                statement,
+                Statement::Block(..)
+                    | Statement::Break
+                    | Statement::Continue
+                    | Statement::Kill
+                    | Statement::Return { .. }
+                    | Statement::Loop { .. }
             ) {
-                if let Some(non_semantic) = &debug_info.non_semantic {
-                    let instruction = if span.is_defined() {
-                        self.writer
-                            .debug_line_instruction(debug_info, non_semantic, *span)
-                    } else {
-                        self.writer.debug_no_line_instruction(non_semantic)
-                    };
-                    block.body.push(instruction);
-                } else {
-                    // We dont emit OpSource in BlockContext::write_logical_layout if we emit
-                    // DEBUG_INFO_NON_SEMANTIC for compatibility reasons so OpLine doesn't make
-                    // sense (and it could potentially have compatibility issues on other drivers)
-                    let loc: crate::SourceLocation = span.location(debug_info.source_code);
-                    block.body.push(Instruction::line(
-                        debug_info.source_file_id,
-                        loc.line_number,
-                        loc.line_position,
-                    ));
-                }
-            };
+                self.emit_debug_line(&mut block, debug_info, *span);
+            }
+
             match *statement {
                 Statement::Emit(ref range) => {
                     for handle in range.clone() {
@@ -3908,27 +3901,7 @@ impl BlockContext<'_> {
                     block = self.start_block(preamble_id);
                     // HACK the loop statement is begin with branch instruction,
                     // so we need to put debug info before merge instruction
-                    if let Some(debug_info) = debug_info {
-                        if let Some(non_semantic) = &debug_info.non_semantic {
-                            let instruction = if span.is_defined() {
-                                self.writer
-                                    .debug_line_instruction(debug_info, non_semantic, *span)
-                            } else {
-                                self.writer.debug_no_line_instruction(non_semantic)
-                            };
-                            block.body.push(instruction);
-                        } else {
-                            // We dont emit OpSource in BlockContext::write_logical_layout if we emit
-                            // DEBUG_INFO_NON_SEMANTIC for compatibility reasons so OpLine doesn't make
-                            // sense (and it could potentially have compatibility issues on other drivers)
-                            let loc: crate::SourceLocation = span.location(debug_info.source_code);
-                            block.body.push(Instruction::line(
-                                debug_info.source_file_id,
-                                loc.line_number,
-                                loc.line_position,
-                            ))
-                        }
-                    }
+                    self.emit_debug_line(&mut block, debug_info, *span);
                     block.body.push(Instruction::loop_merge(
                         merge_id,
                         continuing_id,
